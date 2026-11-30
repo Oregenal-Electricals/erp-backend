@@ -281,21 +281,25 @@ export class BomService {
   async raiseQuery(dto: { bomId: string; raisedToUserId: string; message: string }, user: any) {
     const bom = await this.prisma.bom.findFirst({ where: { id: dto.bomId, companyId: user.companyId } });
     if (!bom) throw new NotFoundException('BOM not found');
-    // Valid targets are the creator plus every level's actually assigned
-    // approver in the live approval chain - not the old fixed
-    // verifiedBy/approvedBy fields, which the workflow engine replaced and
-    // barely ever populate anymore. An unassigned level has no single
-    // person to target. Whoever raises it is automatically excluded, so
-    // nobody can query themselves.
+    // Queries flow one way: an assigned approver in the live chain asks
+    // the creator for clarification - never the creator asking an
+    // approver, and never approver-to-approver. SUPER_ADMIN can act in
+    // place of any approver here, same bypass the generic workflow-approve
+    // action already has (workflows.service.ts).
+    if (user.id === bom.createdBy) {
+      throw new BadRequestException("The creator can't raise a query on their own BOM - only an assigned approver can ask the creator");
+    }
     const request = await this.prisma.approvalRequest.findFirst({
       where: { companyId: user.companyId, documentType: 'BOM', documentId: dto.bomId },
       orderBy: { createdAt: 'desc' },
       include: { workflow: { include: { steps: true } } },
     });
     const chainApproverIds = (request?.workflow?.steps || []).filter((s) => s.level <= (request?.currentLevel ?? 0)).map((s) => s.approverUserId).filter(Boolean) as string[];
-    const validTargets = [bom.createdBy, ...chainApproverIds].filter((id) => id && id !== user.id);
-    if (!validTargets.includes(dto.raisedToUserId)) {
-      throw new BadRequestException('Queries on this BOM can only be raised to its creator or an assigned approver in the approval chain');
+    if (!chainApproverIds.includes(user.id) && user.role !== 'SUPER_ADMIN') {
+      throw new BadRequestException('Only an assigned approver in the current approval chain can raise a query');
+    }
+    if (dto.raisedToUserId !== bom.createdBy) {
+      throw new BadRequestException("Queries on this BOM can only be raised to its creator");
     }
     const created = await this.prisma.bomQuery.create({
       data: {
