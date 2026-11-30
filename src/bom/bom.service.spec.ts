@@ -101,42 +101,79 @@ describe('BomService - submitForApproval / onWorkflowApproved / onWorkflowReject
     }));
   });
 
-  it('CRITICAL: raiseQuery() allows targeting an assigned approver whose level has already received the request (at or before the current level)', async () => {
+  // Queries flow one way: an assigned approver asks the creator for
+  // clarification - never the creator asking an approver, and never
+  // approver-to-approver. SUPER_ADMIN can act in place of any approver,
+  // the same bypass the generic workflow-approve action already has.
+  it('CRITICAL: raiseQuery() lets an assigned approver (at or before the current level) raise a query to the creator', async () => {
+    const approver = { ...user, id: 'qm-1' };
     prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: 'creator-1' });
     prisma.approvalRequest.findFirst.mockResolvedValue({
       currentLevel: 2,
       workflow: { steps: [{ level: 1, approverUserId: 'qm-1' }, { level: 2, approverUserId: 'plant-mgr-1' }] },
     });
-    const result = await service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'plant-mgr-1', message: 'Please check this' }, user);
+    const result = await service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'creator-1', message: 'Please check this' }, approver);
     expect(result.id).toBe('q-1');
     expect(prisma.bomQuery.create).toHaveBeenCalled();
   });
 
-  it('CRITICAL: raiseQuery() rejects a level further down the chain that has not received the request yet - nobody there to ask', async () => {
+  it('CRITICAL: raiseQuery() blocks the creator from raising a query on their own BOM - only an approver can ask', async () => {
+    prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: user.id });
+    prisma.approvalRequest.findFirst.mockResolvedValue({
+      currentLevel: 1,
+      workflow: { steps: [{ level: 1, approverUserId: 'qm-1' }] },
+    });
+    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'qm-1', message: 'Hi' }, user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('raiseQuery() rejects an approver assigned to a level the request has not reached yet - nobody there to ask on its behalf', async () => {
+    const notYetApprover = { ...user, id: 'plant-mgr-1' };
     prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: 'creator-1' });
     prisma.approvalRequest.findFirst.mockResolvedValue({
       currentLevel: 1,
       workflow: { steps: [{ level: 1, approverUserId: 'qm-1' }, { level: 2, approverUserId: 'plant-mgr-1' }] },
     });
-    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'plant-mgr-1', message: 'Hi' }, user)).rejects.toThrow(BadRequestException);
+    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'creator-1', message: 'Hi' }, notYetApprover)).rejects.toThrow(BadRequestException);
   });
 
-  it('raiseQuery() still rejects a target who is neither the creator nor an assigned approver anywhere in the chain', async () => {
+  it('raiseQuery() rejects a valid approver trying to target anyone other than the creator', async () => {
+    const approver = { ...user, id: 'qm-1' };
+    prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: 'creator-1' });
+    prisma.approvalRequest.findFirst.mockResolvedValue({
+      currentLevel: 2,
+      workflow: { steps: [{ level: 1, approverUserId: 'qm-1' }, { level: 2, approverUserId: 'plant-mgr-1' }] },
+    });
+    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'plant-mgr-1', message: 'Hi' }, approver)).rejects.toThrow(BadRequestException);
+  });
+
+  it('CRITICAL: raiseQuery() lets SUPER_ADMIN raise a query to the creator even without being literally assigned as the approver - same bypass as workflow-approve', async () => {
+    const admin = { id: 'admin-1', companyId: 'company-1', role: 'SUPER_ADMIN' };
     prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: 'creator-1' });
     prisma.approvalRequest.findFirst.mockResolvedValue({
       currentLevel: 1,
       workflow: { steps: [{ level: 1, approverUserId: 'qm-1' }] },
     });
-    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'random-person', message: 'Hi' }, user)).rejects.toThrow(BadRequestException);
+    const result = await service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'creator-1', message: 'Please check this' }, admin);
+    expect(result.id).toBe('q-1');
   });
 
-  it('raiseQuery() skips an unassigned level - no valid target from a level open to anyone', async () => {
+  it('raiseQuery() rejects a raiser who is neither the creator nor an assigned approver anywhere in the current chain', async () => {
+    prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: 'creator-1' });
+    prisma.approvalRequest.findFirst.mockResolvedValue({
+      currentLevel: 1,
+      workflow: { steps: [{ level: 1, approverUserId: 'qm-1' }] },
+    });
+    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'creator-1', message: 'Hi' }, user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('raiseQuery() skips an unassigned level - an approver from a level open to anyone is never in the chain, so can\'t raise a query', async () => {
+    const wouldBeApprover = { ...user, id: 'anyone' };
     prisma.bom.findFirst.mockResolvedValue({ ...draftBom, createdBy: 'creator-1' });
     prisma.approvalRequest.findFirst.mockResolvedValue({
       currentLevel: 1,
       workflow: { steps: [{ level: 1, approverUserId: null }] },
     });
-    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'anyone', message: 'Hi' }, user)).rejects.toThrow(BadRequestException);
+    await expect(service.raiseQuery({ bomId: 'bom-1', raisedToUserId: 'creator-1', message: 'Hi' }, wouldBeApprover)).rejects.toThrow(BadRequestException);
   });
 
   it('CRITICAL: update() blocks editing a PENDING_APPROVAL BOM when no query is open, even for the creator', async () => {
