@@ -68,6 +68,7 @@ import { OvertimeRequestModule } from './overtime-requests/overtime-request.modu
 import { ContractorsModule } from './contractors/contractors.module';
 import { GateMastersModule } from './gate-masters/gate-masters.module';
 import { GateEventsModule } from './gate-events/gate-events.module';
+import { AuditLogModule } from './audit-log/audit-log.module';
 import { StageTransferModule } from './stage-transfers/stage-transfer.module';
 import { DowntimeModule } from './downtime/downtime.module';
 import { ReworkModule } from './rework/rework.module';
@@ -246,6 +247,7 @@ import configuration from './config/configuration';
     ContractorsModule,
     GateMastersModule,
     GateEventsModule,
+    AuditLogModule,
     StageTransferModule,
     DowntimeModule,
     ReworkModule,
