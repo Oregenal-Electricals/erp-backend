@@ -1,6 +1,7 @@
 // erp-backend/src/ui-control/ui-control.service.ts
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../common/services/audit.service';
 import {
   SyncElementDto,
   CreateElementDto,
@@ -11,7 +12,13 @@ import {
 
 @Injectable()
 export class UiControlService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    // SECURITY: this service had no AuditService at all - every sidebar/
+    // button visibility override (who can see/use what) was changeable
+    // with zero trail. (2026-12-05 security audit - rule 7)
+    private audit: AuditService,
+  ) {}
 
   async syncElements(companyId: string, elements: SyncElementDto[], userId: string) {
     const results = [];
@@ -39,15 +46,19 @@ export class UiControlService {
       where: { companyId_key: { companyId, key: dto.key } },
     });
     if (existing) throw new BadRequestException(`Key "${dto.key}" already exists`);
-    return this.prisma.uiControlElement.create({
+    const created = await this.prisma.uiControlElement.create({
       data: { companyId, ...dto, createdBy: userId, updatedBy: userId },
     });
+    await this.audit.log({ tableName: 'ui_control_elements', recordId: created.id, action: 'CREATE', newValues: created, changedBy: userId });
+    return created;
   }
 
   async updateElement(id: string, dto: UpdateElementDto, userId: string) {
     const el = await this.prisma.uiControlElement.findUnique({ where: { id } });
     if (!el) throw new NotFoundException('Element not found');
-    return this.prisma.uiControlElement.update({ where: { id }, data: { ...dto, updatedBy: userId } });
+    const updated = await this.prisma.uiControlElement.update({ where: { id }, data: { ...dto, updatedBy: userId } });
+    await this.audit.log({ tableName: 'ui_control_elements', recordId: id, action: 'UPDATE', oldValues: el, newValues: updated, changedBy: userId });
+    return updated;
   }
 
   async reorderElements(items: ReorderItemDto[], userId: string) {
@@ -65,7 +76,7 @@ export class UiControlService {
     return { reordered: items.length };
   }
 
-  async deleteElement(id: string) {
+  async deleteElement(id: string, userId: string) {
     const el = await this.prisma.uiControlElement.findUnique({ where: { id } });
     if (!el) throw new NotFoundException('Element not found');
     const childCount = await this.prisma.uiControlElement.count({
@@ -76,7 +87,9 @@ export class UiControlService {
         `Cannot delete "${el.label}" — it still has ${childCount} item(s) under it. Move or delete those first.`,
       );
     }
-    return this.prisma.uiControlElement.update({ where: { id }, data: { isActive: false } });
+    const updated = await this.prisma.uiControlElement.update({ where: { id }, data: { isActive: false, updatedBy: userId } });
+    await this.audit.log({ tableName: 'ui_control_elements', recordId: id, action: 'DELETE', oldValues: { isActive: true }, newValues: { isActive: false }, changedBy: userId });
+    return updated;
   }
 
   async listElements(companyId: string, module?: string) {
@@ -203,7 +216,7 @@ export class UiControlService {
     });
 
     if (existing) {
-      return this.prisma.uiControlOverride.update({
+      const updated = await this.prisma.uiControlOverride.update({
         where: { id: existing.id },
         data: {
           isVisible: dto.isVisible,
@@ -214,12 +227,14 @@ export class UiControlService {
           updatedBy: userId,
         },
       });
+      await this.audit.log({ tableName: 'ui_control_overrides', recordId: existing.id, action: 'UPDATE', oldValues: existing, newValues: updated, changedBy: userId });
+      return updated;
     }
 
     const element = await this.prisma.uiControlElement.findUnique({ where: { id: dto.elementId } });
     if (!element) throw new NotFoundException('UI element not found');
 
-    return this.prisma.uiControlOverride.create({
+    const created = await this.prisma.uiControlOverride.create({
       data: {
         companyId, elementId: dto.elementId, scopeType: dto.scopeType,
         roleName: dto.scopeType === 'ROLE' ? dto.roleName : null,
@@ -231,6 +246,8 @@ export class UiControlService {
         createdBy: userId, updatedBy: userId,
       },
     });
+    await this.audit.log({ tableName: 'ui_control_overrides', recordId: created.id, action: 'CREATE', newValues: created, changedBy: userId });
+    return created;
   }
 
   async bulkUpsertOverrides(companyId: string, overrides: UpsertOverrideDto[], userId: string) {
@@ -239,8 +256,10 @@ export class UiControlService {
     return { updated: results.length };
   }
 
-  async deleteOverride(id: string) {
-    return this.prisma.uiControlOverride.update({ where: { id }, data: { isActive: false } });
+  async deleteOverride(id: string, userId: string) {
+    const updated = await this.prisma.uiControlOverride.update({ where: { id }, data: { isActive: false, updatedBy: userId } });
+    await this.audit.log({ tableName: 'ui_control_overrides', recordId: id, action: 'DELETE', newValues: { isActive: false }, changedBy: userId });
+    return updated;
   }
 
   // Merge order: defaultVisible -> ROLE override (any of the user's roles, most

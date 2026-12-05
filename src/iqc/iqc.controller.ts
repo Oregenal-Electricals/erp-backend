@@ -12,6 +12,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { Permission } from '../common/permissions/permissions.enum';
+import { spreadsheetUploadOptions } from '../common/utils/upload.config';
 
 @Controller('iqc')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -28,7 +29,9 @@ export class IqcController {
 
   @Post('templates/import/parse')
   @RequirePermissions(Permission.QUALITY_CREATE)
-  @UseInterceptors(FileInterceptor('file'))
+  // SECURITY: fileFilter + size cap - was accepting any file, any size.
+  // (2026-12-05 security audit - Medium)
+  @UseInterceptors(FileInterceptor('file', spreadsheetUploadOptions))
   parseTemplateImport(@UploadedFile() file: Express.Multer.File) {
     if (!file) throw new BadRequestException('No file uploaded');
     return this.templateImport.parseWorkbook(file);

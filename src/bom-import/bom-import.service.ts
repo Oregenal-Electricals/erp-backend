@@ -1,11 +1,11 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
-import * as XLSX from 'xlsx';
 import { parse as parseCsv } from 'csv-parse/sync';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../common/services/audit.service';
 import { BomService } from '../bom/bom.service';
 import { ConfirmBomImportDto } from './dto/bom-import.dto';
 import { isTestSessionActive } from '../common/context/test-session.context';
+import { rowsFromExcelBuffer } from '../common/utils/excel-rows.util';
 
 interface ParsedItem {
   sNo: any;
@@ -148,12 +148,6 @@ export class BomImportService {
     return { product, docInfo, sections };
   }
 
-  private rowsFromExcelBuffer(buffer: Buffer): any[][] {
-    const workbook = XLSX.read(buffer, { type: 'buffer' });
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null }) as any[][];
-  }
-
   private rowsFromCsvBuffer(buffer: Buffer): any[][] {
     return parseCsv(buffer, { skip_empty_lines: false, relax_column_count: true }) as any[][];
   }
@@ -162,12 +156,18 @@ export class BomImportService {
     const ext = file.originalname.toLowerCase().split('.').pop();
     let rows: any[][];
 
-    if (ext === 'xlsx' || ext === 'xls') {
-      rows = this.rowsFromExcelBuffer(file.buffer);
+    if (ext === 'xlsx') {
+      rows = await rowsFromExcelBuffer(file.buffer);
+    } else if (ext === 'xls') {
+      // SECURITY (2026-12-05 audit follow-up): legacy binary .xls is no
+      // longer accepted - the only library that could read it (`xlsx`/
+      // SheetJS) has unpatched CVEs. exceljs (used for .xlsx above) does
+      // not support the old binary format at all.
+      throw new BadRequestException(`Legacy ".xls" files are no longer supported - please re-save as .xlsx and upload again`);
     } else if (ext === 'csv') {
       rows = this.rowsFromCsvBuffer(file.buffer);
     } else {
-      throw new BadRequestException(`Unsupported file type ".${ext}" - please upload .xlsx, .csv, or .pdf`);
+      throw new BadRequestException(`Unsupported file type ".${ext}" - please upload .xlsx or .csv`);
     }
 
     const parsed = this.parseRows(rows);

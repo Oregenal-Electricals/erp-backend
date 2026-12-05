@@ -20,15 +20,22 @@ export class PoApprovalService {
       where: { companyId_level: { companyId: user.companyId, level: dto.level } },
     });
     if (existing) throw new BadRequestException(`Level ${dto.level} already exists`);
-    return this.prisma.poApprovalSetting.create({
+    const created = await this.prisma.poApprovalSetting.create({
       data: { ...dto, companyId: user.companyId, createdBy: user.id, updatedBy: user.id },
     });
+    // 2026-12-05 security audit - rule 7: the PO approval-threshold matrix
+    // itself (who must approve POs above what amount) could be changed
+    // with zero trace - silently loosening this control would be invisible.
+    await this.audit.log({ tableName: 'po_approval_settings', recordId: created.id, action: 'CREATE', newValues: created, changedBy: user.id });
+    return created;
   }
 
   async updateSetting(id: string, dto: UpdateApprovalSettingDto, user: any) {
     const setting = await this.prisma.poApprovalSetting.findFirst({ where: { id, companyId: user.companyId } });
     if (!setting) throw new NotFoundException('Approval setting not found');
-    return this.prisma.poApprovalSetting.update({ where: { id }, data: { ...dto, updatedBy: user.id } });
+    const updated = await this.prisma.poApprovalSetting.update({ where: { id }, data: { ...dto, updatedBy: user.id } });
+    await this.audit.log({ tableName: 'po_approval_settings', recordId: id, action: 'UPDATE', oldValues: setting, newValues: updated, changedBy: user.id });
+    return updated;
   }
 
   // ── DETERMINE REQUIRED LEVELS ─────────────────────────────────

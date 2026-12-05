@@ -41,12 +41,13 @@ export class UsersController {
     @Query('role')      role?: UserRole,
     @Query('isActive')  isActive?: string,
     @Query('search')    search?: string,
+    @CurrentUser()      user?: any,
   ) {
     return this.usersService.findAllUsers({
       companyId, role,
       isActive: isActive === 'true' ? true : isActive === 'false' ? false : undefined,
       search,
-    });
+    }, user);
   }
 
   @Get('change-password')
@@ -58,8 +59,8 @@ export class UsersController {
   @Get(':id')
   @RequirePermissions(Permission.USER_VIEW)
   @ApiOperation({ summary: 'Get user by ID' })
-  findOneUser(@Param('id', ParseUUIDPipe) id: string) {
-    return this.usersService.findOneUser(id);
+  findOneUser(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.usersService.findOneUser(id, user);
   }
 
   @Put(':id')

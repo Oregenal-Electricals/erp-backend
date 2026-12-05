@@ -18,6 +18,43 @@ export class StockLocationTransferService {
     return `LOCXFER-${year}-${String(count + 1).padStart(5, '0')}`;
   }
 
+  // SECURITY/CORRECTNESS: WarehouseBin.currentQty was being kept in sync
+  // with a stale-read-then-write (findUnique earlier in transfer() -> plain
+  // update here), including using that same stale currentQty as the
+  // authority for the destination bin's maxQty capacity check - two
+  // concurrent transfers into the same bin could each pass the check
+  // against the same stale number and jointly overfill it. This makes the
+  // bin update itself atomic and re-checks capacity/floor against the
+  // freshly-read row, mirroring StockLocationBalanceService.adjustQty().
+  // (2026-12-05 security audit - "no negative stock"/bin-overfill bypass #4)
+  private async adjustBinQtyOrThrow(binId: string, deltaQty: number, userId: string, itemCode?: string): Promise<void> {
+    const MAX_RETRIES = 5;
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const bin = await this.prisma.warehouseBin.findUnique({ where: { id: binId } });
+      if (!bin) throw new NotFoundException('Bin not found');
+      const newQty = bin.currentQty + deltaQty;
+      if (newQty < -0.0001) {
+        throw new BadRequestException(`Cannot reduce bin ${bin.code || binId} below zero (has ${bin.currentQty}, requested change ${deltaQty}).`);
+      }
+      if (deltaQty > 0 && bin.maxQty != null && newQty > bin.maxQty + 0.0001) {
+        throw new BadRequestException(`Bin ${bin.code || binId} capacity exceeded (max ${bin.maxQty}, would become ${newQty}).`);
+      }
+      const data: any = {
+        currentQty: Math.max(0, newQty),
+        status: newQty <= 0.0001 ? 'EMPTY' : (bin.maxQty && newQty >= bin.maxQty ? 'FULL' : 'PARTIAL'),
+        updatedBy: userId,
+      };
+      if (itemCode && deltaQty > 0) data.itemCode = itemCode;
+      const result = await this.prisma.warehouseBin.updateMany({
+        where: { id: binId, currentQty: bin.currentQty },
+        data,
+      });
+      if (result.count === 1) return;
+      // Someone else updated this exact bin in between - retry with a fresh read.
+    }
+    throw new BadRequestException('Could not update bin quantity - too many concurrent updates, please retry.');
+  }
+
   // STORE-015: rack/bin-to-rack/bin movement within the same warehouse.
   // Note on reservations (spec sections 21-27): this system's
   // MaterialReservation is warehouse-level, not bin-level - a bin
@@ -79,16 +116,10 @@ export class StockLocationTransferService {
     });
 
     // Keep WarehouseBin.currentQty/status (STORE-009's own capacity/
-    // fullness tracking) in sync on both ends of the move.
-    const newFromQty = Math.max(0, fromBin.currentQty - dto.qty);
-    await this.prisma.warehouseBin.update({
-      where: { id: dto.fromBinId },
-      data: { currentQty: newFromQty, status: newFromQty <= 0 ? 'EMPTY' : (fromBin.maxQty && newFromQty >= fromBin.maxQty ? 'FULL' : 'PARTIAL'), updatedBy: user.id },
-    });
-    await this.prisma.warehouseBin.update({
-      where: { id: dto.toBinId },
-      data: { currentQty: newDestQty, itemCode: dto.itemCode, status: toBin.maxQty && newDestQty >= toBin.maxQty ? 'FULL' : 'PARTIAL', updatedBy: user.id },
-    });
+    // fullness tracking) in sync on both ends of the move - atomically,
+    // so this can't drift or overfill under concurrent transfers.
+    await this.adjustBinQtyOrThrow(dto.fromBinId, -dto.qty, user.id);
+    await this.adjustBinQtyOrThrow(dto.toBinId, dto.qty, user.id, dto.itemCode);
 
     // STORE-015 section 37, 47: reuse the existing StockTransfer/
     // StockTransferItem model for the movement record rather than

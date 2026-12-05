@@ -95,14 +95,21 @@ export class MastersService {
   // PLANT
   // ─────────────────────────────────────────────────────────
 
-  async createPlant(dto: CreatePlantDto, userId: string) {
-    const company = await this.prisma.company.findUnique({ where: { id: dto.companyId } });
+  async createPlant(dto: CreatePlantDto, user: any) {
+    // SECURITY: companyId is caller-supplied on the DTO, but only a
+    // super/corporate admin may create a plant in a company other than
+    // their own - everyone else gets their own companyId forced onto the
+    // record (2026-12-05 security audit - cross-tenant master-data creation).
+    const companyId = isSuperUser(user) ? dto.companyId : user.companyId;
+    const userId = user.id;
+
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
     if (!company) throw new NotFoundException(`Company not found`);
 
     const exists = await this.prisma.plant.findUnique({ where: { code: dto.code } });
     if (exists) throw new ConflictException(`Plant code "${dto.code}" already exists`);
 
-    const plant = await this.prisma.plant.create({ data: { ...dto, createdBy: userId, updatedBy: userId } });
+    const plant = await this.prisma.plant.create({ data: { ...dto, companyId, createdBy: userId, updatedBy: userId } });
     await this.audit.log({ tableName: 'plants', recordId: plant.id, action: 'CREATE', newValues: plant, changedBy: userId });
     return plant;
   }
@@ -163,9 +170,16 @@ export class MastersService {
   // UNIT
   // ─────────────────────────────────────────────────────────
 
-  async createUnit(dto: CreateUnitDto, userId: string) {
+  async createUnit(dto: CreateUnitDto, user: any) {
+    const userId = user.id;
     const plant = await this.prisma.plant.findUnique({ where: { id: dto.plantId } });
     if (!plant) throw new NotFoundException(`Plant not found`);
+    // SECURITY: a non-super user may only add a unit under a plant that
+    // belongs to their own company - otherwise dto.plantId lets them attach
+    // a unit to another tenant's plant (2026-12-05 security audit pattern).
+    if (!isSuperUser(user) && plant.companyId !== user.companyId) {
+      throw new NotFoundException(`Plant not found`);
+    }
 
     const exists = await this.prisma.unit.findUnique({ where: { code: dto.code } });
     if (exists) throw new ConflictException(`Unit code "${dto.code}" already exists`);
@@ -233,14 +247,18 @@ export class MastersService {
   // DEPARTMENT
   // ─────────────────────────────────────────────────────────
 
-  async createDepartment(dto: CreateDepartmentDto, userId: string) {
-    const company = await this.prisma.company.findUnique({ where: { id: dto.companyId } });
+  async createDepartment(dto: CreateDepartmentDto, user: any) {
+    // SECURITY: see createPlant - same cross-tenant companyId lock.
+    const companyId = isSuperUser(user) ? dto.companyId : user.companyId;
+    const userId = user.id;
+
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
     if (!company) throw new NotFoundException(`Company not found`);
 
     const exists = await this.prisma.department.findUnique({ where: { code: dto.code } });
     if (exists) throw new ConflictException(`Department code "${dto.code}" already exists`);
 
-    const dept = await this.prisma.department.create({ data: { ...dto, createdBy: userId, updatedBy: userId } });
+    const dept = await this.prisma.department.create({ data: { ...dto, companyId, createdBy: userId, updatedBy: userId } });
     await this.audit.log({ tableName: 'departments', recordId: dept.id, action: 'CREATE', newValues: dept, changedBy: userId });
     return dept;
   }
@@ -295,14 +313,18 @@ export class MastersService {
   // BRANCH
   // ─────────────────────────────────────────────────────────
 
-  async createBranch(dto: CreateBranchDto, userId: string) {
-    const company = await this.prisma.company.findUnique({ where: { id: dto.companyId } });
+  async createBranch(dto: CreateBranchDto, user: any) {
+    // SECURITY: see createPlant - same cross-tenant companyId lock.
+    const companyId = isSuperUser(user) ? dto.companyId : user.companyId;
+    const userId = user.id;
+
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
     if (!company) throw new NotFoundException(`Company not found`);
 
     const exists = await this.prisma.branch.findUnique({ where: { code: dto.code } });
     if (exists) throw new ConflictException(`Branch code "${dto.code}" already exists`);
 
-    const branch = await this.prisma.branch.create({ data: { ...dto, createdBy: userId, updatedBy: userId } });
+    const branch = await this.prisma.branch.create({ data: { ...dto, companyId, createdBy: userId, updatedBy: userId } });
     await this.audit.log({ tableName: 'branches', recordId: branch.id, action: 'CREATE', newValues: branch, changedBy: userId });
     return branch;
   }
@@ -357,15 +379,19 @@ export class MastersService {
   // FINANCIAL YEAR
   // ─────────────────────────────────────────────────────────
 
-  async createFinancialYear(dto: CreateFinancialYearDto, userId: string) {
-    const company = await this.prisma.company.findUnique({ where: { id: dto.companyId } });
+  async createFinancialYear(dto: CreateFinancialYearDto, user: any) {
+    // SECURITY: see createPlant - same cross-tenant companyId lock.
+    const companyId = isSuperUser(user) ? dto.companyId : user.companyId;
+    const userId = user.id;
+
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
     if (!company) throw new NotFoundException(`Company not found`);
 
     const exists = await this.prisma.financialYear.findUnique({ where: { code: dto.code } });
     if (exists) throw new ConflictException(`Financial year code "${dto.code}" already exists`);
 
     const labelExists = await this.prisma.financialYear.findUnique({
-      where: { companyId_label: { companyId: dto.companyId, label: dto.label } },
+      where: { companyId_label: { companyId, label: dto.label } },
     });
     if (labelExists) throw new ConflictException(`Financial year "${dto.label}" already exists for this company`);
 
@@ -374,7 +400,7 @@ export class MastersService {
     if (start >= end) throw new BadRequestException('startDate must be before endDate');
 
     const fy = await this.prisma.financialYear.create({
-      data: { code: dto.code, label: dto.label, startDate: start, endDate: end, companyId: dto.companyId, createdBy: userId, updatedBy: userId },
+      data: { code: dto.code, label: dto.label, startDate: start, endDate: end, companyId, createdBy: userId, updatedBy: userId },
     });
     await this.audit.log({ tableName: 'financial_years', recordId: fy.id, action: 'CREATE', newValues: fy, changedBy: userId });
     return fy;

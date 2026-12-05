@@ -1,10 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { StockThresholdService } from '../common/services/stock-threshold.service';
 import * as ExcelJS from 'exceljs';
 
 @Injectable()
 export class ExcelExportService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private stockThreshold: StockThresholdService) {}
 
   private createWorkbook(sheetName: string): { workbook: ExcelJS.Workbook; sheet: ExcelJS.Worksheet } {
     const workbook = new ExcelJS.Workbook();
@@ -249,6 +250,11 @@ export class ExcelExportService {
       { header: 'Stock Value', key: 'stockValue', width: 14 },
     ]);
 
+    // Was previously hardcoded to 0 for every row, ignoring whatever
+    // minStockLevel a user actually configured on the item's own master
+    // record (raw material or product) - see StockThresholdService.
+    const minLevelByCode = await this.stockThreshold.getMinStockLevelMap(companyId, stock.map(s => s.itemCode));
+
     stock.forEach(s => {
       const value = (s.availableQty || 0) * (s.unitCost || 0);
       sheet.addRow({
@@ -260,7 +266,7 @@ export class ExcelExportService {
         qtyAvailable: s.availableQty,
         qtyReserved: s.reservedQty || 0,
         qtyOnOrder: 0 || 0,
-        reorderLevel: 0 || 0,
+        reorderLevel: minLevelByCode.get(s.itemCode) ?? '—',
         unitCost: this.fmt(s.unitCost),
         stockValue: this.fmt(value),
       });

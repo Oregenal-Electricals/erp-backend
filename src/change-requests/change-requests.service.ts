@@ -32,6 +32,21 @@ export class ChangeRequestsService {
     private settings: SettingsService,
   ) {}
 
+  // SECURITY: shared scoped lookup for every method below that used to do
+  // a bare findUnique({ where: { id } }) - that let an approver-role user
+  // in one company view/approve/reject/comment on another company's
+  // change request just by knowing its UUID. SUPER_ADMIN is exempt, same
+  // convention used elsewhere in this codebase (e.g. product.service.ts).
+  // (2026-12-05 security audit - "cross-company IDOR on Change Requests")
+  private async findScopedOrThrow(id: string, user: any) {
+    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
+    if (!cr) throw new NotFoundException('Change request not found');
+    if (user.role !== UserRole.SUPER_ADMIN && cr.companyId !== user.companyId) {
+      throw new NotFoundException('Change request not found');
+    }
+    return cr;
+  }
+
   // ─────────────────────────────────────────────
   // CREATE
   // ─────────────────────────────────────────────
@@ -121,6 +136,7 @@ export class ChangeRequestsService {
   // GET ONE
   // ─────────────────────────────────────────────
   async findOne(id: string, user: any) {
+    await this.findScopedOrThrow(id, user);
     const cr = await this.prisma.changeRequest.findUnique({
       where: { id },
       include: {
@@ -163,8 +179,7 @@ export class ChangeRequestsService {
   // UPDATE (DRAFT only)
   // ─────────────────────────────────────────────
   async update(id: string, dto: UpdateChangeRequestDto, user: any) {
-    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) throw new NotFoundException('Change request not found');
+    const cr = await this.findScopedOrThrow(id, user);
     if (cr.requestedById !== user.id)
       throw new ForbiddenException('You can only edit your own requests');
     if (cr.status !== ChangeRequestStatus.DRAFT) {
@@ -197,8 +212,7 @@ export class ChangeRequestsService {
   // SUBMIT
   // ─────────────────────────────────────────────
   async submit(id: string, user: any) {
-    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) throw new NotFoundException('Change request not found');
+    const cr = await this.findScopedOrThrow(id, user);
     if (cr.requestedById !== user.id)
       throw new ForbiddenException('You can only submit your own requests');
     if (cr.status !== ChangeRequestStatus.DRAFT) {
@@ -238,8 +252,7 @@ export class ChangeRequestsService {
       );
     }
 
-    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) throw new NotFoundException('Change request not found');
+    const cr = await this.findScopedOrThrow(id, user);
     if (!['SUBMITTED', 'UNDER_REVIEW'].includes(cr.status)) {
       throw new BadRequestException(
         'Only SUBMITTED or UNDER_REVIEW requests can be approved',
@@ -281,8 +294,7 @@ export class ChangeRequestsService {
       );
     }
 
-    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) throw new NotFoundException('Change request not found');
+    const cr = await this.findScopedOrThrow(id, user);
     if (!['SUBMITTED', 'UNDER_REVIEW'].includes(cr.status)) {
       throw new BadRequestException(
         'Only SUBMITTED or UNDER_REVIEW requests can be rejected',
@@ -318,8 +330,7 @@ export class ChangeRequestsService {
   // CANCEL
   // ─────────────────────────────────────────────
   async cancel(id: string, user: any) {
-    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) throw new NotFoundException('Change request not found');
+    const cr = await this.findScopedOrThrow(id, user);
     if (cr.requestedById !== user.id && !APPROVER_ROLES.includes(user.role)) {
       throw new ForbiddenException('You can only cancel your own requests');
     }
@@ -350,8 +361,7 @@ export class ChangeRequestsService {
   // ADD COMMENT
   // ─────────────────────────────────────────────
   async addComment(id: string, dto: AddCommentDto, user: any) {
-    const cr = await this.prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) throw new NotFoundException('Change request not found');
+    const cr = await this.findScopedOrThrow(id, user);
 
     const canComment =
       APPROVER_ROLES.includes(user.role) || cr.requestedById === user.id;

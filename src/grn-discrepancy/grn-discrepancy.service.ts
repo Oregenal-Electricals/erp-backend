@@ -366,15 +366,31 @@ export class GrnDiscrepancyService {
     if (bin.status !== 'EMPTY' && !(bin.status === 'BLOCKED' && bin.itemCode === record.itemCode)) {
       throw new BadRequestException('Selected bin is not available for hold - it must be empty or already a hold bin for the same item, not normal unrestricted stock');
     }
-    const newQty = bin.currentQty + record.affectedQty;
-    if (bin.maxQty && newQty > bin.maxQty) {
-      throw new BadRequestException(`Bin ${bin.code} can only hold ${bin.maxQty} but this would bring it to ${newQty}`);
+    // SECURITY/CORRECTNESS: the old code here re-checked capacity against
+    // the `bin` row fetched earlier in this method, then wrote with a
+    // plain `update` keyed only by id - two concurrent segregate() calls
+    // onto the same hold bin could both pass the check against the same
+    // stale currentQty and jointly overfill it. This makes the write
+    // atomic and re-checks capacity against a freshly-read row, mirroring
+    // StockLocationBalanceService.adjustQty().
+    // (2026-12-05 security audit - bin-overfill bypass #6)
+    const MAX_RETRIES = 5;
+    let done = false;
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const freshBin = await this.prisma.warehouseBin.findUnique({ where: { id: bin.id } });
+      if (!freshBin) throw new NotFoundException('Bin not found');
+      const newQty = freshBin.currentQty + record.affectedQty;
+      if (freshBin.maxQty && newQty > freshBin.maxQty) {
+        throw new BadRequestException(`Bin ${freshBin.code} can only hold ${freshBin.maxQty} but this would bring it to ${newQty}`);
+      }
+      const result = await this.prisma.warehouseBin.updateMany({
+        where: { id: bin.id, currentQty: freshBin.currentQty },
+        data: { currentQty: newQty, itemCode: record.itemCode, status: 'BLOCKED', updatedBy: user.id },
+      });
+      if (result.count === 1) { done = true; break; }
+      // Someone else updated this exact bin in between - retry with a fresh read.
     }
-
-    await this.prisma.warehouseBin.update({
-      where: { id: bin.id },
-      data: { currentQty: newQty, itemCode: record.itemCode, status: 'BLOCKED', updatedBy: user.id },
-    });
+    if (!done) throw new BadRequestException('Could not update bin quantity - too many concurrent updates, please retry.');
 
     const updated = await this.prisma.grnItemDiscrepancy.update({
       where: { id },

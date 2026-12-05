@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../common/services/audit.service';
 import { LoginDto } from './dto/login.dto';
 import * as bcrypt from 'bcryptjs';
 
@@ -9,6 +10,10 @@ export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwt: JwtService,
+    // SECURITY: neither normal login (success or failure/lockout) nor the
+    // SUPER_ADMIN impersonation actions below were ever audit-logged.
+    // (2026-12-05 security audit - rule 7)
+    private audit: AuditService,
   ) {}
 
   async login(dto: LoginDto, ip?: string) {
@@ -25,9 +30,16 @@ export class AuthService {
     const passwordValid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!passwordValid) {
       const newAttempts = user.loginAttempts + 1;
+      const willLock = newAttempts >= 5;
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { loginAttempts: newAttempts, isLocked: newAttempts >= 5, updatedBy: 'system' },
+        data: { loginAttempts: newAttempts, isLocked: willLock, updatedBy: 'system' },
+      });
+      await this.audit.log({
+        tableName: 'users', recordId: user.id, action: 'LOGIN_FAILED',
+        newValues: { loginAttempts: newAttempts, isLocked: willLock },
+        changedBy: user.id, ipAddress: ip,
+        reason: willLock ? 'Account locked after 5 failed login attempts' : 'Failed login attempt',
       });
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -35,6 +47,10 @@ export class AuthService {
     await this.prisma.user.update({
       where: { id: user.id },
       data: { loginAttempts: 0, lastLoginAt: new Date(), updatedBy: 'system' },
+    });
+    await this.audit.log({
+      tableName: 'users', recordId: user.id, action: 'LOGIN',
+      changedBy: user.id, ipAddress: ip,
     });
 
     // All roles = primary + additional (deduplicated)
@@ -88,6 +104,12 @@ export class AuthService {
       previewMode: true,
     };
     const accessToken = this.jwt.sign(payload);
+    await this.audit.log({
+      tableName: 'users', recordId: user.id, action: 'LOGIN',
+      newValues: { previewMode: true, previewedRole: roleName },
+      changedBy: requestingUser.id,
+      reason: `SUPER_ADMIN preview-login as role ${roleName} (impersonating user ${user.email})`,
+    });
     return {
       accessToken,
       user: {
@@ -122,6 +144,12 @@ export class AuthService {
       previewMode: true,
     };
     const accessToken = this.jwt.sign(payload);
+    await this.audit.log({
+      tableName: 'users', recordId: user.id, action: 'LOGIN',
+      newValues: { previewMode: true },
+      changedBy: requestingUser.id,
+      reason: `SUPER_ADMIN preview-login as user ${user.email}`,
+    });
     return {
       accessToken,
       user: {

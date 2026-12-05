@@ -8,6 +8,7 @@ import { Permission } from '../common/permissions/permissions.enum';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { BomImportService } from './bom-import.service';
 import { ConfirmBomImportDto } from './dto/bom-import.dto';
+import { spreadsheetUploadOptions } from '../common/utils/upload.config';
 
 @ApiTags('BOM Import')
 @ApiBearerAuth()
@@ -20,7 +21,9 @@ export class BomImportController {
   @RequirePermissions(Permission.BOM_VIEW)
   @ApiOperation({ summary: 'Parse an uploaded BOM file (xlsx/csv/pdf) into a preview - does not write to the database' })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  // SECURITY: fileFilter + size cap - was accepting any file, any size.
+  // (2026-12-05 security audit - Medium)
+  @UseInterceptors(FileInterceptor('file', spreadsheetUploadOptions))
   async parse(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: any): Promise<any> {
     if (!file) throw new BadRequestException('No file uploaded');
     return this.service.parseFile(file, user.companyId);

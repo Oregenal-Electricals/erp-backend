@@ -67,7 +67,7 @@ export class MastersController {
   @Post('plants')
   @RequirePermissions(Permission.PLANT_CREATE)
   createPlant(@Body() dto: CreatePlantDto, @CurrentUser() user: any) {
-    return this.mastersService.createPlant(dto, user.id);
+    return this.mastersService.createPlant(dto, user);
   }
 
   @Get('plants')
@@ -105,7 +105,7 @@ export class MastersController {
   @Post('units')
   @RequirePermissions(Permission.UNIT_CREATE)
   createUnit(@Body() dto: CreateUnitDto, @CurrentUser() user: any) {
-    return this.mastersService.createUnit(dto, user.id);
+    return this.mastersService.createUnit(dto, user);
   }
 
   @Get('units')
@@ -143,7 +143,7 @@ export class MastersController {
   @Post('departments')
   @RequirePermissions(Permission.DEPARTMENT_CREATE)
   createDepartment(@Body() dto: CreateDepartmentDto, @CurrentUser() user: any) {
-    return this.mastersService.createDepartment(dto, user.id);
+    return this.mastersService.createDepartment(dto, user);
   }
 
   @Get('departments')
@@ -181,7 +181,7 @@ export class MastersController {
   @Post('branches')
   @RequirePermissions(Permission.BRANCH_CREATE)
   createBranch(@Body() dto: CreateBranchDto, @CurrentUser() user: any) {
-    return this.mastersService.createBranch(dto, user.id);
+    return this.mastersService.createBranch(dto, user);
   }
 
   @Get('branches')
@@ -219,7 +219,7 @@ export class MastersController {
   @Post('financial-years')
   @RequirePermissions(Permission.FINANCIAL_YEAR_CREATE)
   createFinancialYear(@Body() dto: CreateFinancialYearDto, @CurrentUser() user: any) {
-    return this.mastersService.createFinancialYear(dto, user.id);
+    return this.mastersService.createFinancialYear(dto, user);
   }
 
   @Get('financial-years')

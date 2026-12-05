@@ -23,10 +23,34 @@ export class UsersService {
     private audit: AuditService,
   ) {}
 
+  // SECURITY: shared scoped lookup used by update/toggle-status/unlock/
+  // reset-password so a non-SUPER_ADMIN caller gets a 404 (not another
+  // company's user) for an id outside their own tenant - see the
+  // 2026-12-05 security audit's "cross-company account takeover" finding.
+  private async getUserScopedOrThrow(id: string, requestingUser: any) {
+    const where: any = { id };
+    if (requestingUser.role !== UserRole.SUPER_ADMIN) {
+      where.companyId = requestingUser.companyId;
+    }
+    const user = await this.prisma.user.findFirst({ where });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
+  }
+
   // ─────────────────────────────────────────────
   // CREATE USER
   // ─────────────────────────────────────────────
   async createUser(dto: CreateUserDto, requestingUser: any) {
+    // SECURITY: companyId is caller-supplied on the DTO, but only
+    // SUPER_ADMIN is allowed to create a user in a company other than
+    // their own - everyone else gets their own companyId forced onto the
+    // record regardless of what they sent, closing the cross-tenant
+    // account-creation gap found in the 2026-12-05 security audit.
+    const companyId =
+      requestingUser.role === UserRole.SUPER_ADMIN
+        ? dto.companyId
+        : requestingUser.companyId;
+
     // Only SUPER_ADMIN can create SUPER_ADMIN
     if (
       dto.role === UserRole.SUPER_ADMIN &&
@@ -39,13 +63,13 @@ export class UsersService {
 
     // Check company exists
     const company = await this.prisma.company.findUnique({
-      where: { id: dto.companyId },
+      where: { id: companyId },
     });
     if (!company) throw new NotFoundException('Company not found');
 
     const rolesToCheck = [dto.role, ...(dto.additionalRoles || [])];
     const existingRoles = await this.prisma.role.findMany({
-      where: { name: { in: rolesToCheck }, companyId: dto.companyId, isActive: true },
+      where: { name: { in: rolesToCheck }, companyId, isActive: true },
       select: { name: true },
     });
     const existingRoleNames = new Set(existingRoles.map((r) => r.name));
@@ -83,7 +107,7 @@ export class UsersService {
         passwordHash,
         role: dto.role,
         additionalRoles: dto.additionalRoles || [],
-        companyId: dto.companyId,
+        companyId,
         plantId: dto.plantId,
         mustChangePwd: dto.mustChangePwd ?? true,
         assignedStage: dto.assignedStage,
@@ -126,15 +150,27 @@ export class UsersService {
   // ─────────────────────────────────────────────
   // LIST USERS
   // ─────────────────────────────────────────────
-  async findAllUsers(filters: {
-    companyId?: string;
-    role?: UserRole;
-    isActive?: boolean;
-    search?: string;
-  }) {
+  async findAllUsers(
+    filters: {
+      companyId?: string;
+      role?: UserRole;
+      isActive?: boolean;
+      search?: string;
+    },
+    requestingUser: any,
+  ) {
     const where: any = {};
 
-    if (filters.companyId) where.companyId = filters.companyId;
+    // SECURITY: a non-SUPER_ADMIN caller is always scoped to their own
+    // company - the companyId filter below is only ever a refinement for
+    // SUPER_ADMIN, never a way for anyone else to see another company's
+    // users (closes the "?companyId omitted -> all companies" / "any
+    // companyId passed -> other company's users" gap from the audit).
+    if (requestingUser.role !== UserRole.SUPER_ADMIN) {
+      where.companyId = requestingUser.companyId;
+    } else if (filters.companyId) {
+      where.companyId = filters.companyId;
+    }
     if (filters.role) where.role = filters.role;
     if (filters.isActive !== undefined) where.isActive = filters.isActive;
     if (filters.search) {
@@ -174,9 +210,16 @@ export class UsersService {
   // ─────────────────────────────────────────────
   // GET ONE USER
   // ─────────────────────────────────────────────
-  async findOneUser(id: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id },
+  async findOneUser(id: string, requestingUser: any) {
+    // SECURITY: findFirst with an explicit companyId filter (instead of
+    // findUnique by bare id) so a non-SUPER_ADMIN caller gets a 404, not
+    // another company's user record, for an id outside their own tenant.
+    const where: any = { id };
+    if (requestingUser.role !== UserRole.SUPER_ADMIN) {
+      where.companyId = requestingUser.companyId;
+    }
+    const user = await this.prisma.user.findFirst({
+      where,
       select: {
         id: true,
         employeeCode: true,
@@ -209,8 +252,7 @@ export class UsersService {
   // UPDATE USER
   // ─────────────────────────────────────────────
   async updateUser(id: string, dto: UpdateUserDto, requestingUser: any) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException('User not found');
+    const user = await this.getUserScopedOrThrow(id, requestingUser);
 
     // Only SUPER_ADMIN can assign SUPER_ADMIN role
     if (
@@ -282,8 +324,7 @@ export class UsersService {
   // TOGGLE STATUS
   // ─────────────────────────────────────────────
   async toggleUserStatus(id: string, requestingUser: any) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException('User not found');
+    const user = await this.getUserScopedOrThrow(id, requestingUser);
 
     // Cannot deactivate yourself
     if (id === requestingUser.id) {
@@ -319,8 +360,7 @@ export class UsersService {
   // UNLOCK USER
   // ─────────────────────────────────────────────
   async unlockUser(id: string, requestingUser: any) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException('User not found');
+    const user = await this.getUserScopedOrThrow(id, requestingUser);
 
     const updated = await this.prisma.user.update({
       where: { id },
@@ -345,8 +385,7 @@ export class UsersService {
   // RESET PASSWORD (Admin)
   // ─────────────────────────────────────────────
   async resetPassword(id: string, dto: ResetPasswordDto, requestingUser: any) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException('User not found');
+    const user = await this.getUserScopedOrThrow(id, requestingUser);
 
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
 

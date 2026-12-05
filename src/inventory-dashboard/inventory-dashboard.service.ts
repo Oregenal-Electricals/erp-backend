@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MaterialHoldDaysService } from '../material-hold-days/material-hold-days.service';
+import { StockThresholdService } from '../common/services/stock-threshold.service';
 
 @Injectable()
 export class InventoryDashboardService {
@@ -9,7 +10,13 @@ export class InventoryDashboardService {
   // STORE-018 unit tests already do (see inventory-dashboard.service.
   // spec.ts) - NestJS's own DI still injects the real service at
   // runtime via MaterialHoldDaysModule, imported by this module.
-  constructor(private prisma: PrismaService, private materialHoldDays?: MaterialHoldDaysService) {}
+  // stockThreshold defaults to a prisma-backed instance for the same
+  // reason, so any existing test construction keeps working unchanged.
+  constructor(
+    private prisma: PrismaService,
+    private materialHoldDays?: MaterialHoldDaysService,
+    private stockThreshold: StockThresholdService = new StockThresholdService(prisma),
+  ) {}
 
   async getOverview(user: any) {
     const companyId = user.companyId;
@@ -56,11 +63,16 @@ export class InventoryDashboardService {
     const now = new Date();
     const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
-    const [lowStock, expiringBatches, expiredBatches, pendingGrns, pendingIqc, quarantinedBatches] = await Promise.all([
+    const [stockForLowCheck, expiringBatches, expiredBatches, pendingGrns, pendingIqc, quarantinedBatches] = await Promise.all([
+      // Was previously hardcoded to "availableQty <= 10" for every item,
+      // ignoring whatever minStockLevel a user actually configured on the
+      // item's own master record (raw material or product) - see
+      // StockThresholdService. Fetches every in-stock item here and
+      // filters by its real per-item threshold below, since Prisma can't
+      // join a cross-table, per-row threshold into a single where clause.
       this.prisma.stockBalance.findMany({
-        where: { companyId, availableQty: { gt: 0, lte: 10 } },
+        where: { companyId, availableQty: { gt: 0 } },
         select: { itemCode: true, itemName: true, availableQty: true },
-        orderBy: { availableQty: 'asc' }, take: 10,
       }),
       this.prisma.stockBatch.findMany({
         where: { companyId, status: 'ACTIVE', expiryDate: { lte: in30Days, gte: now } },
@@ -90,6 +102,13 @@ export class InventoryDashboardService {
     const agingStock = this.materialHoldDays
       ? await this.materialHoldDays.getAgingStock(user)
       : { totalBatchesChecked: 0, overdueCount: 0, overdueValue: 0, globalDefaultHoldDays: null, overdueBatches: [] };
+
+    const minLevelByCode = await this.stockThreshold.getMinStockLevelMap(companyId, stockForLowCheck.map(s => s.itemCode));
+    const lowStock = stockForLowCheck
+      .filter(s => minLevelByCode.has(s.itemCode) && s.availableQty <= minLevelByCode.get(s.itemCode)!)
+      .map(s => ({ ...s, minStockLevel: minLevelByCode.get(s.itemCode)! }))
+      .sort((a, b) => a.availableQty - b.availableQty)
+      .slice(0, 10);
 
     return { lowStock, expiringBatches, expiredBatches, pendingGrns, pendingIqc, quarantinedBatches, agingStock };
   }

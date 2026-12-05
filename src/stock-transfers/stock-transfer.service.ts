@@ -18,6 +18,43 @@ export class StockTransferService {
     return `TRF-${year}-${String(count + 1).padStart(4, '0')}`;
   }
 
+  // SECURITY/CORRECTNESS: the old call sites here did findUnique -> compute
+  // newQty in JS -> plain update, for both the source and destination bin,
+  // with no optimistic concurrency - two concurrent transfers out of the
+  // same bin raced on the same stale read, and Math.max(0,...) masked
+  // rather than blocked the resulting over-decrement. This also closes the
+  // destination-side capacity race (two concurrent transfers could each
+  // pass the maxQty check against the same stale currentQty and jointly
+  // overfill a bin). Mirrors StockLocationBalanceService.adjustQty().
+  // (2026-12-05 security audit - "no negative stock" bypass #3)
+  private async adjustBinQtyOrThrow(binId: string, deltaQty: number, userId: string, itemCode?: string): Promise<void> {
+    const MAX_RETRIES = 5;
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const bin = await this.prisma.warehouseBin.findUnique({ where: { id: binId } });
+      if (!bin) throw new NotFoundException('Bin not found');
+      const newQty = bin.currentQty + deltaQty;
+      if (newQty < -0.0001) {
+        throw new BadRequestException(`Cannot reduce bin ${bin.code || binId} below zero (has ${bin.currentQty}, requested change ${deltaQty}).`);
+      }
+      if (deltaQty > 0 && bin.maxQty != null && newQty > bin.maxQty + 0.0001) {
+        throw new BadRequestException(`Bin ${bin.code || binId} capacity exceeded (max ${bin.maxQty}, would become ${newQty}).`);
+      }
+      const data: any = {
+        currentQty: Math.max(0, newQty),
+        status: newQty <= 0.0001 ? 'EMPTY' : (bin.maxQty && newQty >= bin.maxQty ? 'FULL' : 'PARTIAL'),
+        updatedBy: userId,
+      };
+      if (itemCode && deltaQty > 0) data.itemCode = itemCode;
+      const result = await this.prisma.warehouseBin.updateMany({
+        where: { id: binId, currentQty: bin.currentQty },
+        data,
+      });
+      if (result.count === 1) return;
+      // Someone else updated this exact bin in between - retry with a fresh read.
+    }
+    throw new BadRequestException('Could not update bin quantity - too many concurrent updates, please retry.');
+  }
+
   private includes() {
     return {
       fromWarehouse: { select: { name: true, code: true } },
@@ -108,25 +145,10 @@ export class StockTransferService {
 
       // Update bin status if bin-level transfer
       if (transfer.fromBinId) {
-        const fromBin = await this.prisma.warehouseBin.findUnique({ where: { id: transfer.fromBinId } });
-        if (fromBin) {
-          const newQty = Math.max(0, fromBin.currentQty - item.qty);
-          await this.prisma.warehouseBin.update({
-            where: { id: transfer.fromBinId },
-            data: { currentQty: newQty, status: newQty === 0 ? 'EMPTY' : 'PARTIAL', updatedBy: user.id },
-          });
-        }
+        await this.adjustBinQtyOrThrow(transfer.fromBinId, -item.qty, user.id);
       }
       if (transfer.toBinId) {
-        const toBin = await this.prisma.warehouseBin.findUnique({ where: { id: transfer.toBinId } });
-        if (toBin) {
-          const newQty = toBin.currentQty + item.qty;
-          const newStatus = toBin.maxQty && newQty >= toBin.maxQty ? 'FULL' : 'PARTIAL';
-          await this.prisma.warehouseBin.update({
-            where: { id: transfer.toBinId },
-            data: { currentQty: newQty, itemCode: item.itemCode, status: newStatus, updatedBy: user.id },
-          });
-        }
+        await this.adjustBinQtyOrThrow(transfer.toBinId, item.qty, user.id, item.itemCode);
       }
     }
 
