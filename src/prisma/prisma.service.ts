@@ -120,7 +120,7 @@ export class PrismaService
     try {
       await this.ensureProductMinStockColumns();
     } catch (e) {
-      this.logger.error('Failed to ensure products.minStockLevel/maxStockLevel/reorderQty columns - see 182_product_min_stock_level.sql', e as Error);
+      this.logger.error('Failed to ensure products.minStockLevel/maxStockLevel columns - see 182_product_min_stock_level.sql', e as Error);
     }
     try {
       await this.ensureCustomFieldValueGovernanceColumns();
@@ -190,9 +190,9 @@ export class PrismaService
    */
   /**
    * One-time, idempotent startup check for 182_product_min_stock_level.sql
-   * (adds products.minStockLevel/maxStockLevel/reorderQty, mirroring
-   * raw_materials' existing fields so StockThresholdService can look up a
-   * minimum-stock threshold for either master by itemCode). Same
+   * (adds products.minStockLevel/maxStockLevel, mirroring raw_materials'
+   * existing fields so StockThresholdService can look up a minimum-stock
+   * threshold for either master by itemCode). Same
    * self-apply-on-boot pattern as ensurePlantIdColumn()/
    * ensureProductTargetColumns() above, for the same reason: no psql/AWS
    * access from this environment to run the migration file directly, so
@@ -205,8 +205,11 @@ export class PrismaService
   private async ensureProductMinStockColumns() {
     await this.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "minStockLevel" DOUBLE PRECISION;`);
     await this.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "maxStockLevel" DOUBLE PRECISION;`);
-    await this.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "reorderQty" DOUBLE PRECISION;`);
-    this.logger.log('products.minStockLevel/maxStockLevel/reorderQty columns ensured');
+    // reorderQty was dropped before this ever shipped (2026-12-05) - never
+    // wired to any actual logic (StockThresholdService only reads
+    // minStockLevel), and Rahul asked for it to be removed as dead weight.
+    await this.$executeRawUnsafe(`ALTER TABLE "products" DROP COLUMN IF EXISTS "reorderQty";`);
+    this.logger.log('products.minStockLevel/maxStockLevel columns ensured (reorderQty dropped)');
   }
 
   /**
