@@ -12,8 +12,10 @@ import { isTestSessionActive } from '../common/context/test-session.context';
 // workOrder) for every model that actually has an isTestData field.
 // Computed once at startup from Prisma's own runtime schema metadata
 // (Prisma.dmmf) rather than hardcoded, so a model added later without the
-// field is correctly excluded automatically. Confirmed at the time this
-// was written: every model has isTestData except CustomFieldValue.
+// field is correctly excluded automatically. CustomFieldValue was the one
+// model missing isTestData/isActive (2026-12-05 security audit) - now fixed
+// via 183_custom_field_value_active_test_columns.sql, so this set is
+// expected to include every model.
 const MODELS_WITH_TEST_DATA_FIELD = new Set(
   Prisma.dmmf.datamodel.models
     .filter((m) => m.fields.some((f) => f.name === 'isTestData'))
@@ -115,6 +117,16 @@ export class PrismaService
     } catch (e) {
       this.logger.error('Failed to ensure Delivery Confirmations sidebar nav/permission - see 179_sidebar_delivery_confirmation_nav.sql', e as Error);
     }
+    try {
+      await this.ensureProductMinStockColumns();
+    } catch (e) {
+      this.logger.error('Failed to ensure products.minStockLevel/maxStockLevel/reorderQty columns - see 182_product_min_stock_level.sql', e as Error);
+    }
+    try {
+      await this.ensureCustomFieldValueGovernanceColumns();
+    } catch (e) {
+      this.logger.error('Failed to ensure custom_field_values.isActive/isTestData columns - see 183_custom_field_value_active_test_columns.sql', e as Error);
+    }
   }
 
   /**
@@ -176,6 +188,46 @@ export class PrismaService
    * is confirmed applied everywhere and this has had a chance to run at
    * least once.
    */
+  /**
+   * One-time, idempotent startup check for 182_product_min_stock_level.sql
+   * (adds products.minStockLevel/maxStockLevel/reorderQty, mirroring
+   * raw_materials' existing fields so StockThresholdService can look up a
+   * minimum-stock threshold for either master by itemCode). Same
+   * self-apply-on-boot pattern as ensurePlantIdColumn()/
+   * ensureProductTargetColumns() above, for the same reason: no psql/AWS
+   * access from this environment to run the migration file directly, so
+   * the app's own Prisma connection applies the equivalent DDL on
+   * startup instead. Every statement is IF NOT EXISTS, so safe on every
+   * boot including one that already has it applied. Remove once
+   * 182_product_min_stock_level.sql is confirmed applied everywhere and
+   * this has had a chance to run at least once.
+   */
+  private async ensureProductMinStockColumns() {
+    await this.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "minStockLevel" DOUBLE PRECISION;`);
+    await this.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "maxStockLevel" DOUBLE PRECISION;`);
+    await this.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "reorderQty" DOUBLE PRECISION;`);
+    this.logger.log('products.minStockLevel/maxStockLevel/reorderQty columns ensured');
+  }
+
+  /**
+   * One-time, idempotent startup check for
+   * 183_custom_field_value_active_test_columns.sql (adds
+   * custom_field_values.isActive/isTestData - this was the only model out
+   * of 224 missing the two standard governance columns every other table
+   * has; see the MODELS_WITH_TEST_DATA_FIELD comment above). Same
+   * self-apply-on-boot pattern as the other ensure* methods here, for the
+   * same reason. Both columns are NOT NULL DEFAULT, so IF NOT EXISTS makes
+   * this safe on every boot including one that already has it applied.
+   * Remove once 183_custom_field_value_active_test_columns.sql is
+   * confirmed applied everywhere and this has had a chance to run at
+   * least once.
+   */
+  private async ensureCustomFieldValueGovernanceColumns() {
+    await this.$executeRawUnsafe(`ALTER TABLE "custom_field_values" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true;`);
+    await this.$executeRawUnsafe(`ALTER TABLE "custom_field_values" ADD COLUMN IF NOT EXISTS "isTestData" BOOLEAN NOT NULL DEFAULT false;`);
+    this.logger.log('custom_field_values.isActive/isTestData columns ensured');
+  }
+
   private async ensureCpoConversionErrorColumn() {
     await this.$executeRawUnsafe(`ALTER TABLE "customer_pos" ADD COLUMN IF NOT EXISTS "conversionError" TEXT;`);
     this.logger.log('customer_pos.conversionError column ensured');

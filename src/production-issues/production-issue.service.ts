@@ -24,6 +24,32 @@ export class ProductionIssueService {
     private locationBalance: StockLocationBalanceService,
   ) {}
 
+  // SECURITY/CORRECTNESS: the old call site here did a plain
+  // `stockBatch.update({ data: { availableQty: { decrement } } })` with no
+  // floor check and no concurrency guard - two concurrent confirm() calls
+  // against the same batch (or a batch whose own qty is thinner than the
+  // warehouse-level StockBalance sum already checked above) could drive
+  // StockBatch.availableQty negative. This mirrors the optimistic-
+  // concurrency retry already proven in StockLocationBalanceService.adjustQty().
+  // (2026-12-05 security audit - "no negative stock" bypass #1)
+  private async decrementBatchQtyOrThrow(batchId: string, qty: number, userId: string): Promise<void> {
+    const MAX_RETRIES = 5;
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const batch = await this.prisma.stockBatch.findUnique({ where: { id: batchId } });
+      if (!batch) throw new NotFoundException('Batch not found');
+      if (batch.availableQty < qty - 0.0001) {
+        throw new BadRequestException(`Insufficient batch quantity for batch ${batch.batchNumber || batchId}. Available: ${batch.availableQty}, requested: ${qty}`);
+      }
+      const result = await this.prisma.stockBatch.updateMany({
+        where: { id: batchId, availableQty: batch.availableQty },
+        data: { availableQty: batch.availableQty - qty, updatedBy: userId },
+      });
+      if (result.count === 1) return;
+      // Someone else updated this exact batch in between - retry with a fresh read.
+    }
+    throw new BadRequestException('Could not update batch quantity - too many concurrent updates, please retry.');
+  }
+
   private async generateNumber(companyId: string): Promise<string> {
     const count = await this.prisma.productionIssue.count({ where: { companyId } });
     const year = new Date().getFullYear();
@@ -205,10 +231,7 @@ export class ProductionIssueService {
 
       // Update batch if specified
       if (item.batchId) {
-        await this.prisma.stockBatch.update({
-          where: { id: item.batchId },
-          data: { availableQty: { decrement: item.issuedQty }, updatedBy: user.id },
-        });
+        await this.decrementBatchQtyOrThrow(item.batchId, item.issuedQty, user.id);
       }
 
       // STORE-015: keep the bin-level location view current too -

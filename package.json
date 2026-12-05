@@ -5,6 +5,16 @@
   "author": "",
   "private": true,
   "license": "UNLICENSED",
+  "overrides": {
+    "glob": "^15.0.0",
+    "minimatch": "^11.0.10",
+    "archiver": "^8.0.0",
+    "archiver-utils": "^5.0.2",
+    "zip-stream": "^7.0.5",
+    "exceljs": {
+      "uuid": "^14.0.3"
+    }
+  },
   "scripts": {
     "build": "prisma generate && nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
@@ -45,8 +55,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "swagger-ui-express": "^5.0.1",
-    "uuid": "^14.0.0",
-    "xlsx": "^0.18.5"
+    "uuid": "^14.0.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

@@ -93,8 +93,8 @@ export class UiControlController {
 
   @Delete('elements/:id')
   @UseGuards(PermissionsGuard) @RequirePermissions(Permission.UI_CONTROL_MANAGE)
-  async remove(@Param('id') id: string) {
-    return this.service.deleteElement(id);
+  async remove(@CurrentUser() user: any, @Param('id') id: string) {
+    return this.service.deleteElement(id, user.id);
   }
 
   @Put('overrides')
@@ -105,7 +105,7 @@ export class UiControlController {
 
   @Delete('overrides/:id')
   @UseGuards(PermissionsGuard) @RequirePermissions(Permission.UI_CONTROL_MANAGE)
-  async removeOverride(@Param('id') id: string) {
-    return this.service.deleteOverride(id);
+  async removeOverride(@CurrentUser() user: any, @Param('id') id: string) {
+    return this.service.deleteOverride(id, user.id);
   }
 }

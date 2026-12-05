@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../common/services/audit.service';
 
 // STORE-015: the single place that ever writes to StockLocationBalance.
 // Every caller (put-away, issue, return, transfer) goes through
@@ -8,7 +9,14 @@ import { PrismaService } from '../prisma/prisma.service';
 // gets created vs incremented vs zeroed out.
 @Injectable()
 export class StockLocationBalanceService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    // SECURITY: this service previously had no AuditService at all - every
+    // bin/batch-level stock movement (put-away, issue, return, transfer)
+    // was completely unaudited at this layer, even though the warehouse-
+    // level StockLedger was. (2026-12-05 security audit - rule 7)
+    private audit: AuditService,
+  ) {}
 
   // Increments (positive deltaQty) or decrements (negative deltaQty)
   // the balance for one exact (item, bin, batch, status) combination.
@@ -49,6 +57,11 @@ export class StockLocationBalanceService {
               qty: params.deltaQty, createdBy: userId, updatedBy: userId,
             },
           });
+          await this.audit.log({
+            tableName: 'stock_location_balances', recordId: created.id, action: 'CREATE',
+            newValues: { itemCode, binId, batchId, status, qty: created.qty, deltaQty: params.deltaQty },
+            changedBy: userId,
+          });
           return created.qty;
         } catch (e) {
           // Concurrent create for the same unique key - another request
@@ -66,7 +79,14 @@ export class StockLocationBalanceService {
         where: { id: existing.id, qty: existing.qty },
         data: { qty: Math.max(0, newQty), updatedBy: userId },
       });
-      if (result.count === 1) return Math.max(0, newQty);
+      if (result.count === 1) {
+        await this.audit.log({
+          tableName: 'stock_location_balances', recordId: existing.id, action: 'UPDATE',
+          oldValues: { qty: existing.qty }, newValues: { qty: Math.max(0, newQty), deltaQty: params.deltaQty },
+          changedBy: userId,
+        });
+        return Math.max(0, newQty);
+      }
       // Someone else updated this exact row in between - retry with a fresh read.
     }
     throw new BadRequestException('Could not update the bin balance - too many concurrent updates, please retry.');

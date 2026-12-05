@@ -12,6 +12,36 @@ export class StockIssueService {
     private stockLedger: StockLedgerService,
   ) {}
 
+  // SECURITY/CORRECTNESS: the old call site here read item.batch.availableQty
+  // once (from the include fetched at the top of confirm()), computed
+  // newQty locally, then wrote it back with a plain `update` keyed only by
+  // id - two concurrent confirm() calls against the same batch both read
+  // the same stale qty and the second write silently clobbers the first
+  // (lost update), with Math.max(0,...) masking rather than blocking the
+  // over-issue. This adds the same optimistic-concurrency retry already
+  // proven in StockLocationBalanceService.adjustQty(), with a hard
+  // BadRequestException instead of a silent floor at zero.
+  // (2026-12-05 security audit - "no negative stock" bypass #2)
+  private async decrementBatchQtyOrThrow(batchId: string, qty: number, userId: string): Promise<void> {
+    const MAX_RETRIES = 5;
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const batch = await this.prisma.stockBatch.findUnique({ where: { id: batchId } });
+      if (!batch) throw new NotFoundException('Batch not found');
+      if (batch.availableQty < qty - 0.0001) {
+        throw new BadRequestException(`Insufficient batch quantity for batch ${batch.batchNumber || batchId}. Available: ${batch.availableQty}, requested: ${qty}`);
+      }
+      const newQty = batch.availableQty - qty;
+      const newStatus = newQty <= 0.0001 ? 'EXHAUSTED' : batch.status;
+      const result = await this.prisma.stockBatch.updateMany({
+        where: { id: batchId, availableQty: batch.availableQty },
+        data: { availableQty: Math.max(0, newQty), status: newStatus, updatedBy: userId },
+      });
+      if (result.count === 1) return;
+      // Someone else updated this exact batch in between - retry with a fresh read.
+    }
+    throw new BadRequestException('Could not update batch quantity - too many concurrent updates, please retry.');
+  }
+
   private async generateIssueNumber(companyId: string): Promise<string> {
     const count = await this.prisma.stockIssue.count({ where: { companyId } });
     const year = new Date().getFullYear();
@@ -115,12 +145,7 @@ export class StockIssueService {
     // Deduct from batches and post ledger entries
     for (const item of issue.items) {
       if (!item.batchId || !item.batch) continue;
-      const newQty = item.batch.availableQty - item.issuedQty;
-      const newStatus = newQty <= 0 ? 'EXHAUSTED' : 'ACTIVE';
-      await this.prisma.stockBatch.update({
-        where: { id: item.batchId },
-        data: { availableQty: Math.max(0, newQty), status: newStatus, updatedBy: user.id },
-      });
+      await this.decrementBatchQtyOrThrow(item.batchId, item.issuedQty, user.id);
 
       // Post stock ledger OUT entry
       await this.stockLedger.postTransaction({

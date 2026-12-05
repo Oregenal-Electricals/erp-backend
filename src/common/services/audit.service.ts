@@ -4,7 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 export interface AuditParams {
   tableName: string;
   recordId: string;
-  action: 'CREATE' | 'UPDATE' | 'DELETE' | 'VIEW' | 'ACTIVATE' | 'DEACTIVATE';
+  action: 'CREATE' | 'UPDATE' | 'DELETE' | 'VIEW' | 'ACTIVATE' | 'DEACTIVATE' | 'LOGIN' | 'LOGIN_FAILED';
   oldValues?: any;
   newValues?: any;
   changedBy: string;

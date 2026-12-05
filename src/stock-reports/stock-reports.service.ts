@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { StockThresholdService } from '../common/services/stock-threshold.service';
 
 @Injectable()
 export class StockReportsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private stockThreshold: StockThresholdService) {}
 
   async getLedger(user: any, query: any) {
     const { warehouseId, itemCode, transactionType, fromDate, toDate, page = 1, limit = 50 } = query;
@@ -49,7 +50,13 @@ export class StockReportsService {
     // Calculate total value
     const totalValue = balances.reduce((sum, b) => sum + (b.availableQty * b.unitCost), 0);
     const totalItems = balances.length;
-    const lowStockItems = balances.filter(b => b.availableQty <= 10).length;
+
+    // Was previously hardcoded to "availableQty <= 10" for every item,
+    // ignoring whatever minStockLevel a user actually configured on the
+    // item's own master record (raw material or product) - see
+    // StockThresholdService.
+    const minLevelByCode = await this.stockThreshold.getMinStockLevelMap(where.companyId, balances.map(b => b.itemCode));
+    const lowStockItems = balances.filter(b => minLevelByCode.has(b.itemCode) && b.availableQty <= minLevelByCode.get(b.itemCode)!).length;
 
     return { data: balances, totalItems, totalValue, lowStockItems };
   }

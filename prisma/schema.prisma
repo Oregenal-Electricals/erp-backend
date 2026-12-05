@@ -2256,6 +2256,15 @@ model Product {
   specifications  Json?
   minOrderQty     Float?
   leadTimeDays    Int?
+  // Minimum-stock alerting for finished goods - mirrors RawMaterial's
+  // minStockLevel/maxStockLevel/reorderQty (see raw_materials) so both
+  // sides of StockBalance/StockLedger's flat itemCode space can be
+  // alerted the same way via StockThresholdService. Nullable: not every
+  // product has a threshold set yet, and an unset threshold must never
+  // be treated as "alert at 0" - see StockThresholdService.
+  minStockLevel   Float?
+  maxStockLevel   Float?
+  reorderQty      Float?
   // Real target output numbers for Production/Planning, independent of
   // (though typically set with reference to) piecesPerManHour on
   // ProductStandardProductivity - that figure is a per-worker-hour
@@ -2733,6 +2742,11 @@ model CustomFieldValue {
   updatedAt   DateTime @updatedAt
   createdBy   String?
   updatedBy   String?
+  // 2026-12-05 security audit (Medium): this was the only model out of 224
+  // missing the two standard governance columns every other table has -
+  // see 183_custom_field_value_active_test_columns.sql
+  isActive    Boolean  @default(true)
+  isTestData  Boolean  @default(false)
 
   @@unique([companyId, module, recordId, fieldKey])
   @@map("custom_field_values")

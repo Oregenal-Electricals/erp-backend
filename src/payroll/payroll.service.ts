@@ -158,6 +158,15 @@ export class PayrollService {
       },
     });
 
+    // 2026-12-05 security audit - rule 7: editing gross earnings,
+    // deductions, TDS and net pay (money data) had zero audit trail.
+    await this.audit.log({
+      tableName: 'payroll_entries', recordId: entryId, action: 'UPDATE',
+      oldValues: { tdsAmount: entry.tdsAmount, otherDeductions: entry.otherDeductions, otherAllowances: entry.otherAllowances, grossEarnings: entry.grossEarnings, totalDeductions: entry.totalDeductions, netPay: entry.netPay },
+      newValues: { tdsAmount: tds, otherDeductions: otherDed, otherAllowances: otherAll, grossEarnings: newGross, totalDeductions: newTotalDed, netPay: newNetPay },
+      changedBy: user.id,
+    });
+
     return updated;
   }
 

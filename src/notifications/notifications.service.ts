@@ -120,6 +120,22 @@ export class NotificationsService {
     );
   }
 
+  // Fired once from StockLedgerService.postTransaction() when an item's
+  // availableQty crosses from above its configured minStockLevel to at-or-
+  // below it - not on every later transaction while it stays below
+  // threshold, so this does not spam a notification per movement. Notifies
+  // the whole company (same convention as every other onXxx trigger here);
+  // STOCK_LOW is the in-app Notification.type the frontend already maps an
+  // icon for (notifications/page.jsx) - distinct from the separate
+  // 'LOW_STOCK' email/SMS alert-template eventType in src/alerts.
+  async onLowStock(item: { itemCode: string; itemName: string; availableQty: number; minStockLevel: number }, companyId: string) {
+    await this.notifyCompany(companyId, 'STOCK_LOW',
+      `Low Stock: ${item.itemName}`,
+      `${item.itemName} (${item.itemCode}) is down to ${item.availableQty}, at or below its minimum stock level of ${item.minStockLevel}.`,
+      { referenceType: 'STOCK_BALANCE', referenceId: item.itemCode, referenceNumber: item.itemCode, priority: 'HIGH', createdBy: 'system' }
+    );
+  }
+
   async onPaymentReceived(payment: any, invoice: any, companyId: string, userId: string) {
     await this.notifyCompany(companyId, 'PAYMENT_RECEIVED',
       `Payment Received: ${payment.paymentNumber}`,

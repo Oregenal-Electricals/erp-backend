@@ -4,6 +4,8 @@ import { AuditService } from '../common/services/audit.service';
 import { AdjustStockDto } from './dto/stock-ledger.dto';
 import { CustomerPoService } from '../customer-po/customer-po.service';
 import { StockLocationBalanceService } from '../stock-location-balance/stock-location-balance.service';
+import { StockThresholdService } from '../common/services/stock-threshold.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class StockLedgerService {
@@ -12,6 +14,8 @@ export class StockLedgerService {
     private audit: AuditService,
     private customerPoService: CustomerPoService,
     private locationBalance: StockLocationBalanceService,
+    private stockThreshold: StockThresholdService,
+    private notifications: NotificationsService,
   ) {}
 
   // Core method: update stock balance and create ledger entry
@@ -127,6 +131,19 @@ export class StockLedgerService {
       },
     });
 
+    // SECURITY/CORRECTNESS: this is the single most important stock-
+    // mutating method in the whole system, and it never wrote a generic
+    // AuditLog row - a general audit search would never show a stock
+    // posting, even though a StockLedger row exists as a domain-specific
+    // record. (2026-12-05 security audit - rule 7, missing audit log)
+    await this.audit.log({
+      tableName: 'stock_ledger',
+      recordId: ledgerEntry.id,
+      action: 'CREATE',
+      newValues: { itemCode, warehouseId, transactionType, referenceType, referenceId, referenceNumber, inQty, outQty, balanceQty: newBalance, targetField },
+      changedBy: userId,
+    });
+
     // Stock genuinely increased - re-check every open Customer PO so
     // shortage numbers stay live without needing a manual re-check.
     if (inQty > 0) {
@@ -134,6 +151,31 @@ export class StockLedgerService {
         await this.customerPoService.recheckAllOpenPos(companyId, userId);
       } catch (e) {
         // swallow - the stock posting itself must still succeed
+      }
+    }
+
+    // Low-stock notification: only for the availableQty bucket (not
+    // putAwayPendingQty, which isn't issueable stock yet) and only on a
+    // decrease that actually crosses the configured minStockLevel - i.e.
+    // the balance was above threshold before this transaction and is at
+    // or below it now. Checking the crossing, not just "is it currently
+    // below", is what stops this from firing on every subsequent
+    // transaction while an item just sits below threshold. `balance`
+    // still holds the pre-update row read earlier in this call (the
+    // local object was never mutated, only the DB row was), so
+    // balance[balanceField] is the quantity before this transaction.
+    if (balanceField === 'availableQty' && outQty > 0) {
+      try {
+        const previousQty = balance[balanceField];
+        const minStockLevel = await this.stockThreshold.getMinStockLevel(companyId, itemCode);
+        if (minStockLevel != null && previousQty > minStockLevel && newBalance <= minStockLevel) {
+          await this.notifications.onLowStock(
+            { itemCode, itemName, availableQty: newBalance, minStockLevel },
+            companyId,
+          );
+        }
+      } catch (e) {
+        // Alerting must never block the stock posting itself.
       }
     }
 
@@ -354,14 +396,15 @@ export class StockLedgerService {
       this.prisma.stockBalance.count({ where }),
     ]);
 
-    // Attach minimum stock threshold from the raw material master (finished
-    // Products don't have an equivalent stock-reorder field in the schema
-    // yet - minOrderQty means something different, minimum purchase qty)
-    // so the frontend can flag low-stock items without a second round trip.
+    // Attach minimum stock threshold from whichever master this itemCode
+    // belongs to (raw material or finished-goods product - see
+    // StockThresholdService) so the frontend can flag low-stock items
+    // without a second round trip.
     const codes = data.map(d => d.itemCode);
-    const rawMaterials = await this.prisma.rawMaterial.findMany({ where: { code: { in: codes } }, select: { code: true, minStockLevel: true } });
-    const minLevelByCode = new Map<string, number>();
-    for (const rm of rawMaterials) if (rm.minStockLevel != null) minLevelByCode.set(rm.code, rm.minStockLevel);
+    // where.companyId is only set for a non-SUPER_ADMIN user (see above) -
+    // a SUPER_ADMIN viewing balances across every company gets an
+    // unscoped lookup here too, matching this method's own filtering.
+    const minLevelByCode = await this.stockThreshold.getMinStockLevelMap(where.companyId, codes);
 
     // Where physically is this stock right now - a store person managing
     // shelf space needs the bin location as much as the quantity. A bin

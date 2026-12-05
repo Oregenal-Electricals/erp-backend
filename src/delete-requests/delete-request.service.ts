@@ -161,9 +161,18 @@ export class DeleteRequestService {
     if (!dr.approvalRequestId) throw new BadRequestException('This request has no linked approval - cannot reject');
 
     await this.workflows.act(dr.approvalRequestId, { action: 'REJECTED', comments }, user);
-    return this.prisma.deleteRequest.update({
+    const updated = await this.prisma.deleteRequest.update({
       where: { id }, data: { status: 'REJECTED', decidedBy: user.id, decidedAt: new Date(), updatedBy: user.id },
     });
+    // 2026-12-05 security audit - rule 7: rejecting a delete-request (a
+    // governance control over destructive deletes) was never logged,
+    // unlike approve() which logs the resulting deletion.
+    await this.audit.log({
+      tableName: 'delete_requests', recordId: id, action: 'UPDATE',
+      oldValues: { status: dr.status }, newValues: { status: 'REJECTED' },
+      changedBy: user.id, reason: comments,
+    });
+    return updated;
   }
 
   private async attachRequesterNames(requests: any[]) {

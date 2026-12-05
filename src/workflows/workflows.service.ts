@@ -251,6 +251,12 @@ export class WorkflowsService {
     const updated = await this.prisma.approvalRequest.update({
       where: { id: requestId }, data: { status: 'CANCELLED', updatedBy: user.id },
     });
+    // 2026-12-05 security audit - rule 7, missing audit log.
+    await this.audit.log({
+      tableName: 'approval_requests', recordId: requestId, action: 'UPDATE',
+      oldValues: { status: request.status }, newValues: { status: 'CANCELLED' },
+      changedBy: user.id, reason: 'Approval request cancelled',
+    });
     return updated;
   }
 

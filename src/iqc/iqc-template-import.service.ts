@@ -1,7 +1,7 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
-import * as XLSX from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../common/services/audit.service';
+import { rowsFromExcelBufferAllSheets } from '../common/utils/excel-rows.util';
 
 export interface ParsedTemplate {
   sheetName: string;
@@ -20,18 +20,23 @@ const STOP_MARKERS = ['Final Status', 'Prepd. By', 'Prepared By', 'Checked By'];
 export class IqcTemplateImportService {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
-  parseWorkbook(file: Express.Multer.File): ParsedTemplate[] {
+  async parseWorkbook(file: Express.Multer.File): Promise<ParsedTemplate[]> {
     const ext = file.originalname.toLowerCase().split('.').pop();
-    if (ext !== 'xlsx' && ext !== 'xls') {
-      throw new BadRequestException(`Unsupported file type ".${ext}" - please upload .xlsx or .xls`);
+    if (ext === 'xls') {
+      // SECURITY (2026-12-05 audit follow-up): legacy binary .xls is no
+      // longer accepted - see bom-import.service.ts for the same change
+      // and rationale (unpatched `xlsx`/SheetJS CVEs; exceljs, used here
+      // now, doesn't support the old binary format at all).
+      throw new BadRequestException(`Legacy ".xls" files are no longer supported - please re-save as .xlsx and upload again`);
+    }
+    if (ext !== 'xlsx') {
+      throw new BadRequestException(`Unsupported file type ".${ext}" - please upload .xlsx`);
     }
 
-    const workbook = XLSX.read(file.buffer, { type: 'buffer' });
+    const sheets = await rowsFromExcelBufferAllSheets(file.buffer);
     const results: ParsedTemplate[] = [];
 
-    for (const sheetName of workbook.SheetNames) {
-      const sheet = workbook.Sheets[sheetName];
-      const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+    for (const { sheetName, rows } of sheets) {
       try {
         results.push(this.parseSheet(sheetName, rows));
       } catch (e: any) {
