@@ -85,6 +85,7 @@ describe('StockPutawayService.complete - STORE-008 over-put-away and partial put
       warehouseBin: {
         findUnique: jest.fn().mockResolvedValue({ id: 'bin-1', code: 'R02-B04', currentQty: 0, maxQty: null }),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
     audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -294,6 +295,7 @@ describe('StockPutawayService.complete - STORE-010 moves qty from putAwayPending
       warehouseBin: {
         findUnique: jest.fn().mockResolvedValue({ id: 'bin-1', code: 'R02-B04', currentQty: 0, maxQty: null }),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
     stockLedger = { postTransaction: jest.fn().mockResolvedValue({}) };
