@@ -23,7 +23,13 @@ describe('StockLocationTransferService - STORE-015', () => {
           if (where.id === 'bin-B') return Promise.resolve({ ...toBin });
           return Promise.resolve(null);
         }),
+        findUnique: jest.fn().mockImplementation(({ where }: any) => {
+          if (where.id === 'bin-A') return Promise.resolve({ ...fromBin });
+          if (where.id === 'bin-B') return Promise.resolve({ ...toBin });
+          return Promise.resolve(null);
+        }),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       stockTransfer: {
         count: jest.fn().mockResolvedValue(0),
@@ -50,8 +56,8 @@ describe('StockLocationTransferService - STORE-015', () => {
 
   it('supports a full transfer (source goes to exactly zero)', async () => {
     await service.transfer(makeDto(500) as any, user);
-    expect(prisma.warehouseBin.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'bin-A' }, data: expect.objectContaining({ currentQty: 0, status: 'EMPTY' }),
+    expect(prisma.warehouseBin.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'bin-A' }), data: expect.objectContaining({ currentQty: 0, status: 'EMPTY' }),
     }));
   });
 

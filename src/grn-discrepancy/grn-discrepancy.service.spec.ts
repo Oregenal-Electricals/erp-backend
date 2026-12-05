@@ -383,9 +383,15 @@ describe('GrnDiscrepancyService.segregate - physical hold bin assignment', () =>
       grnHeader: { findFirst: jest.fn().mockResolvedValue({ id: 'grn-1', warehouseId: 'wh-1' }) },
       warehouseBin: {
         findFirst: jest.fn().mockImplementation(() => Promise.resolve(lastBin)),
+        findUnique: jest.fn().mockImplementation(() => Promise.resolve(lastBin)),
         update: jest.fn().mockImplementation(({ data }: any) => {
           lastBin = { ...lastBin, ...data };
           return Promise.resolve(lastBin);
+        }),
+        updateMany: jest.fn().mockImplementation(({ where, data }: any) => {
+          if (where.currentQty !== undefined && where.currentQty !== lastBin.currentQty) return Promise.resolve({ count: 0 });
+          lastBin = { ...lastBin, ...data };
+          return Promise.resolve({ count: 1 });
         }),
       },
     };

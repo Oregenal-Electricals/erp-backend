@@ -38,6 +38,8 @@ describe('StockLedgerService.receiveFromOqc - TASK-057 StockLocationBalance inte
       { log: jest.fn().mockResolvedValue(undefined) } as any,
       { recheckAllOpenPos: jest.fn().mockResolvedValue(undefined) } as any,
       locationBalance,
+      { getMinStockLevel: jest.fn().mockResolvedValue(null), getMinStockLevelMap: jest.fn().mockResolvedValue({}) } as any,
+      { onLowStock: jest.fn().mockResolvedValue(undefined) } as any,
     );
   });
 
