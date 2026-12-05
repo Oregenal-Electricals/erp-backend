@@ -14,7 +14,6 @@ export class CreateRawMaterialDto {
   @IsOptional() @IsObject() specifications?: Record<string, any>;
   @IsOptional() @IsNumber() @Min(0) minStockLevel?: number;
   @IsOptional() @IsNumber() @Min(0) maxStockLevel?: number;
-  @IsOptional() @IsNumber() @Min(0) reorderQty?: number;
   @IsOptional() @IsInt() @Min(0) leadTimeDays?: number;
 }
 
@@ -31,7 +30,6 @@ export class UpdateRawMaterialDto {
   @IsOptional() @IsObject() specifications?: Record<string, any>;
   @IsOptional() @IsNumber() @Min(0) minStockLevel?: number;
   @IsOptional() @IsNumber() @Min(0) maxStockLevel?: number;
-  @IsOptional() @IsNumber() @Min(0) reorderQty?: number;
   @IsOptional() @IsInt() @Min(0) leadTimeDays?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }

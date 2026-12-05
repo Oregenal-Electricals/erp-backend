@@ -127,6 +127,11 @@ export class PrismaService
     } catch (e) {
       this.logger.error('Failed to ensure custom_field_values.isActive/isTestData columns - see 183_custom_field_value_active_test_columns.sql', e as Error);
     }
+    try {
+      await this.ensureRawMaterialReorderQtyDropped();
+    } catch (e) {
+      this.logger.error('Failed to drop raw_materials.reorderQty - see 184_raw_material_reorder_qty_drop.sql', e as Error);
+    }
   }
 
   /**
@@ -210,6 +215,21 @@ export class PrismaService
     // minStockLevel), and Rahul asked for it to be removed as dead weight.
     await this.$executeRawUnsafe(`ALTER TABLE "products" DROP COLUMN IF EXISTS "reorderQty";`);
     this.logger.log('products.minStockLevel/maxStockLevel columns ensured (reorderQty dropped)');
+  }
+
+  /**
+   * One-time, idempotent startup check for
+   * 184_raw_material_reorder_qty_drop.sql. raw_materials.reorderQty was
+   * confirmed to have no reader anywhere in the codebase (same dead-weight
+   * situation as Product.reorderQty above) - Rahul explicitly confirmed he
+   * understood this would permanently delete any value already entered
+   * against it on a live database, and asked for it to be dropped anyway.
+   * Safe to run on every boot (IF EXISTS); remove once this migration is
+   * confirmed applied everywhere and this has had a chance to run once.
+   */
+  private async ensureRawMaterialReorderQtyDropped() {
+    await this.$executeRawUnsafe(`ALTER TABLE "raw_materials" DROP COLUMN IF EXISTS "reorderQty";`);
+    this.logger.log('raw_materials.reorderQty dropped');
   }
 
   /**
