@@ -2369,7 +2369,12 @@ model RawMaterial {
   restrictedWarehouse   Warehouse?   @relation("RestrictedWarehouseForMaterial", fields: [restrictedWarehouseId], references: [id])
   minStockLevel   Float?
   maxStockLevel   Float?
-  reorderQty      Float?
+  // (reorderQty deliberately removed 2026-12-05 - never wired to any
+  // alert/reorder logic anywhere in the codebase, same dead-weight
+  // situation Product.reorderQty was in; Rahul asked for this one
+  // dropped too, including the column itself, after confirming he
+  // understood any already-entered values would be lost - see
+  // 184_raw_material_reorder_qty_drop.sql.)
   leadTimeDays    Int?
   // Baseline unit price, set automatically the first time a PO for this
   // material is approved - null until then. Every later PO compares its
