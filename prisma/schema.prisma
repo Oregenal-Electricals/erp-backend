@@ -2257,14 +2257,15 @@ model Product {
   minOrderQty     Float?
   leadTimeDays    Int?
   // Minimum-stock alerting for finished goods - mirrors RawMaterial's
-  // minStockLevel/maxStockLevel/reorderQty (see raw_materials) so both
-  // sides of StockBalance/StockLedger's flat itemCode space can be
-  // alerted the same way via StockThresholdService. Nullable: not every
-  // product has a threshold set yet, and an unset threshold must never
-  // be treated as "alert at 0" - see StockThresholdService.
+  // minStockLevel/maxStockLevel (see raw_materials) so both sides of
+  // StockBalance/StockLedger's flat itemCode space can be alerted the
+  // same way via StockThresholdService. Nullable: not every product has
+  // a threshold set yet, and an unset threshold must never be treated
+  // as "alert at 0" - see StockThresholdService.
+  // (reorderQty deliberately removed 2026-12-05 - never wired to any
+  // logic, dead form field.)
   minStockLevel   Float?
   maxStockLevel   Float?
-  reorderQty      Float?
   // Real target output numbers for Production/Planning, independent of
   // (though typically set with reference to) piecesPerManHour on
   // ProductStandardProductivity - that figure is a per-worker-hour

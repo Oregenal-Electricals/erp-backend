@@ -21,7 +21,6 @@ export class CreateProductDto {
   // same name, see StockThresholdService.
   @IsOptional() @IsNumber() @Min(0) minStockLevel?: number;
   @IsOptional() @IsNumber() @Min(0) maxStockLevel?: number;
-  @IsOptional() @IsNumber() @Min(0) reorderQty?: number;
   // Management-only (PRODUCTION_TARGET_MANAGE) - see ProductService.
   @IsOptional() @IsNumber() @Min(0) hourlyTarget?: number;
   @IsOptional() @IsNumber() @Min(0) dailyTarget?: number;
@@ -48,7 +47,6 @@ export class UpdateProductDto {
   // same name, see StockThresholdService.
   @IsOptional() @IsNumber() @Min(0) minStockLevel?: number;
   @IsOptional() @IsNumber() @Min(0) maxStockLevel?: number;
-  @IsOptional() @IsNumber() @Min(0) reorderQty?: number;
   // Management-only (PRODUCTION_TARGET_MANAGE) - see ProductService.
   @IsOptional() @IsNumber() @Min(0) hourlyTarget?: number;
   @IsOptional() @IsNumber() @Min(0) dailyTarget?: number;
