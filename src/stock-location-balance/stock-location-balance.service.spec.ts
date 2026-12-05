@@ -21,7 +21,7 @@ describe('StockLocationBalanceService - STORE-015 foundation', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
     };
-    service = new StockLocationBalanceService(prisma);
+    service = new StockLocationBalanceService(prisma, { log: jest.fn().mockResolvedValue(undefined) } as any);
   });
 
   it('creates a new row on the first positive adjustment', async () => {
@@ -106,7 +106,7 @@ describe('StockLocationBalanceService - TASK-057 bin-less (FG) rows', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
     };
-    service = new StockLocationBalanceService(prisma);
+    service = new StockLocationBalanceService(prisma, { log: jest.fn().mockResolvedValue(undefined) } as any);
   });
 
   it('creates a bin-less row (binId: null) when no bin is given', async () => {
