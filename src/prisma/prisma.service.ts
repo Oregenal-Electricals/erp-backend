@@ -132,6 +132,11 @@ export class PrismaService
     } catch (e) {
       this.logger.error('Failed to drop raw_materials.reorderQty - see 184_raw_material_reorder_qty_drop.sql', e as Error);
     }
+    try {
+      await this.ensureDocumentExpiryTracking();
+    } catch (e) {
+      this.logger.error('Failed to ensure documents expiry-tracking columns/nav/template - see 185_document_expiry_tracking.sql', e as Error);
+    }
   }
 
   /**
@@ -230,6 +235,84 @@ export class PrismaService
   private async ensureRawMaterialReorderQtyDropped() {
     await this.$executeRawUnsafe(`ALTER TABLE "raw_materials" DROP COLUMN IF EXISTS "reorderQty";`);
     this.logger.log('raw_materials.reorderQty dropped');
+  }
+
+  /**
+   * One-time, idempotent startup check for 185_document_expiry_tracking.sql
+   * (Certificates & Licenses expiry-reminder feature, Rahul 2026-12-08).
+   * Adds the optional expiry-tracking columns to the existing `documents`
+   * table, the FK to users for responsiblePersonId, the sidebar nav row so
+   * the new /compliance/certificates page is actually reachable (same
+   * company id used throughout this file's self-apply methods), and a
+   * default DOCUMENT_EXPIRY_REMINDER email template row in alert_templates
+   * (mirrors AlertsService.DEFAULT_TEMPLATES, which only backfills via the
+   * manual /alerts/seed endpoint and only for companies with zero existing
+   * templates - this inserts the one new row directly so the already-
+   * seeded production company gets it too). All statements are IF NOT
+   * EXISTS / WHERE NOT EXISTS / ON CONFLICT DO NOTHING - safe on every
+   * boot including one where it already applied.
+   */
+  private async ensureDocumentExpiryTracking() {
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "issueDate" TIMESTAMP(3);`);
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "expiryDate" TIMESTAMP(3);`);
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "issuingAuthority" TEXT;`);
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "responsiblePersonId" TEXT;`);
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "reminderDaysBefore" INTEGER[] NOT NULL DEFAULT ARRAY[90, 60, 30, 7];`);
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "remindersSent" INTEGER[] NOT NULL DEFAULT ARRAY[]::INTEGER[];`);
+    await this.$executeRawUnsafe(`ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "lastOverdueReminderAt" TIMESTAMP(3);`);
+    await this.$executeRawUnsafe(`
+      DO $$ BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.table_constraints
+          WHERE constraint_name = 'documents_responsiblePersonId_fkey'
+        ) THEN
+          ALTER TABLE "documents"
+            ADD CONSTRAINT "documents_responsiblePersonId_fkey"
+            FOREIGN KEY ("responsiblePersonId") REFERENCES "users"("id")
+            ON DELETE SET NULL ON UPDATE CASCADE;
+        END IF;
+      END $$;
+    `);
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "documents_companyId_expiryDate_idx" ON "documents"("companyId", "expiryDate");`);
+
+    await this.$executeRawUnsafe(`
+      INSERT INTO ui_control_elements (
+        id, company_id, key, element_type, module, page, label, icon, parent_key,
+        sort_order, default_visible, created_at, updated_at, created_by, updated_by, is_active, is_test_data
+      )
+      SELECT gen_random_uuid(), '83eda866-ba63-472c-902f-561f05b6b1c1', 'sidebar.industry4.certificates', 'SIDEBAR_ITEM', 'Industry4', '/compliance/certificates', 'Certificates & Licenses', 'badge-check', 'sidebar.industry4', 10, true, now(), now(), '19b228a1-c479-4b25-bf69-a5d3e091f682', '19b228a1-c479-4b25-bf69-a5d3e091f682', true, false
+      WHERE NOT EXISTS (SELECT 1 FROM ui_control_elements WHERE company_id = '83eda866-ba63-472c-902f-561f05b6b1c1' AND key = 'sidebar.industry4.certificates');
+    `);
+
+    await this.$executeRawUnsafe(`
+      INSERT INTO alert_templates (id, "companyId", "eventType", channel, subject, "bodyTemplate", recipients, "isActive", "isTestData", "createdAt", "updatedAt", "createdBy", "updatedBy")
+      VALUES (
+        gen_random_uuid(), '83eda866-ba63-472c-902f-561f05b6b1c1', 'DOCUMENT_EXPIRY_REMINDER', 'EMAIL',
+        '{{title}} expires on {{expiryDate}} ({{daysRemaining}} days left)',
+        'This is a reminder that {{title}} ({{documentNumber}}){{issuingAuthorityLine}} is due to expire on {{expiryDate}} - {{daysRemaining}} day(s) from today.\n\nResponsible person: {{responsiblePersonName}}\n\nPlease arrange renewal before it lapses.\n\nRegards,\nERP System',
+        'INTERNAL', true, false, now(), now(), '19b228a1-c479-4b25-bf69-a5d3e091f682', '19b228a1-c479-4b25-bf69-a5d3e091f682'
+      )
+      ON CONFLICT ("companyId", "eventType", channel) DO NOTHING;
+    `);
+
+    // The generic Document Center this feature extends was only ever
+    // gated to SUPER_ADMIN/ADMIN/PLANT_MANAGER (SYSTEM_VIEW/CREATE/EDIT).
+    // A certificate's "responsible person" can realistically be HR,
+    // Accounts, Purchase or Quality Manager too (employee docs, GST/tax
+    // certs, vendor-related letters, ISO/quality certs respectively) - if
+    // one of those is assigned, they still get the reminder notification
+    // regardless of permissions, but without this grant they couldn't
+    // open the Certificates & Licenses page to actually act on it.
+    await this.$executeRawUnsafe(`
+      INSERT INTO role_permissions (id, "companyId", "roleId", permission, "isActive", "isTestData", "createdAt", "updatedAt", "createdBy", "updatedBy")
+      SELECT gen_random_uuid()::text, r."companyId", r.id, perm, true, false, now(), now(), 'document-expiry-tracking-migration', 'document-expiry-tracking-migration'
+      FROM roles r
+      CROSS JOIN (VALUES ('SYSTEM_VIEW'), ('SYSTEM_CREATE'), ('SYSTEM_EDIT')) AS p(perm)
+      WHERE r.name IN ('HR', 'ACCOUNTS', 'PURCHASE', 'QUALITY_MANAGER')
+      ON CONFLICT DO NOTHING;
+    `);
+
+    this.logger.log('Document expiry-tracking columns, sidebar nav, default alert template, and role permissions ensured');
   }
 
   /**

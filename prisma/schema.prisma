@@ -611,6 +611,7 @@ model User {
   grnDiscrepanciesRaised GrnItemDiscrepancy[] @relation("GrnItemDiscrepancyRaisedBy")
   grnDiscrepanciesResolved GrnItemDiscrepancy[] @relation("GrnItemDiscrepancyResolvedBy")
   grnReversals GrnHeader[] @relation("GrnHeaderReversedBy")
+  documentsResponsibleFor Document[] @relation("DocumentResponsiblePerson")
 }
 
 model SystemSetting {
@@ -7275,7 +7276,7 @@ model Document {
   company         Company   @relation(fields: [companyId], references: [id])
   documentNumber  String
   title           String
-  category        String    @default("GENERAL") // PURCHASE, QUALITY, SALES, FINANCE, HR, PRODUCTION, GENERAL
+  category        String    @default("GENERAL") // PURCHASE, QUALITY, SALES, FINANCE, HR, PRODUCTION, COMPLIANCE, GENERAL
   fileType        String    @default("PDF") // PDF, IMAGE, EXCEL, WORD, OTHER
   fileName        String
   fileSize        Int       @default(0)
@@ -7290,6 +7291,26 @@ model Document {
   referenceNumber String?
   tags            String?
   description     String?
+
+  // 2026-12-08 — Certificates & Licenses expiry tracking (Rahul: letters/
+  // certificates that need renewal reminders before they lapse - GST,
+  // factory license, fire NOC, ISO certs, insurance, etc.). Deliberately
+  // added to the existing generic Document model rather than a new table:
+  // file storage/versioning/permissions/audit already work here, this is
+  // just an optional expiry layer any document can carry, not only ones
+  // filed under the new COMPLIANCE category. A document with expiryDate
+  // left null is never picked up by the reminder cron
+  // (document-expiry-reminder.service.ts) - totally inert for every
+  // existing document/category.
+  issueDate            DateTime?
+  expiryDate           DateTime?
+  issuingAuthority      String?
+  responsiblePersonId   String?
+  responsiblePerson     User?     @relation("DocumentResponsiblePerson", fields: [responsiblePersonId], references: [id])
+  reminderDaysBefore    Int[]     @default([90, 60, 30, 7]) // days-before-expiry thresholds that trigger a reminder
+  remindersSent         Int[]     @default([]) // which thresholds above have already fired, so the daily cron never repeats one
+  lastOverdueReminderAt DateTime? // once expiryDate has passed, re-nags every 7 days instead of daily - this tracks the last nag
+
   isActive        Boolean   @default(true)
   isTestData      Boolean   @default(false)
   createdAt       DateTime  @default(now())
@@ -7300,6 +7321,7 @@ model Document {
   @@unique([companyId, documentNumber])
   @@index([companyId, category])
   @@index([companyId, referenceType, referenceId])
+  @@index([companyId, expiryDate])
   @@map("documents")
 }
 

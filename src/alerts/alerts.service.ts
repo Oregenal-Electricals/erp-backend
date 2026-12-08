@@ -11,6 +11,12 @@ const DEFAULT_TEMPLATES = [
   { eventType:'PO_APPROVED', channel:'EMAIL', subject:'Purchase Order {{poNumber}} Approved', bodyTemplate:'Purchase Order {{poNumber}} has been approved.\n\nVendor: {{vendorName}}\nValue: ₹{{amount}}\nDelivery Date: {{deliveryDate}}\n\nPlease proceed with supply.', recipients:'INTERNAL' },
   { eventType:'SO_CONFIRMED', channel:'EMAIL', subject:'Sales Order {{soNumber}} Confirmed', bodyTemplate:'Dear {{customerName}},\n\nYour sales order {{soNumber}} has been confirmed.\n\nValue: ₹{{amount}}\nExpected Delivery: {{deliveryDate}}\n\nThank you for your business.', recipients:'CUSTOMER' },
   { eventType:'NCR_RAISED', channel:'EMAIL', subject:'NCR {{ncrNumber}} Raised', bodyTemplate:'An NCR has been raised:\n\nNCR Number: {{ncrNumber}}\nSource: {{source}}\nDescription: {{description}}\n\nPlease initiate Root Cause Analysis within 24 hours.', recipients:'INTERNAL' },
+  // 2026-12-08 - Certificates & Licenses expiry reminders (Rahul). Mirrors
+  // the self-apply SQL insert in prisma.service.ts's ensureDocumentExpiryTracking()
+  // (that one runs on every boot for the existing production company; this
+  // one is for seedDefaults() on a fresh install). Variables are filled in
+  // by document-expiry-reminder.service.ts's sendReminder().
+  { eventType:'DOCUMENT_EXPIRY_REMINDER', channel:'EMAIL', subject:'{{title}} ({{documentNumber}}) expires in {{daysRemaining}} day(s)', bodyTemplate:'{{title}} ({{documentNumber}}){{issuingAuthorityLine}} is due to expire on {{expiryDate}} - {{daysRemaining}} day(s) from now.\n\nResponsible Person: {{responsiblePersonName}}\n\nPlease arrange renewal before the expiry date.', recipients:'INTERNAL' },
 ];
 
 @Injectable()

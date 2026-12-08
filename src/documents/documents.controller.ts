@@ -1,7 +1,7 @@
-import { Controller, Get, Post, Delete, Body, Param, Query, UseGuards, Request, Res } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Request, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { DocumentsService } from './documents.service';
-import { CreateDocumentDto, NewVersionDto } from './dto/document.dto';
+import { CreateDocumentDto, NewVersionDto, UpdateDocumentDto } from './dto/document.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
@@ -15,6 +15,13 @@ export class DocumentsController {
   @Get('stats')
   @RequirePermissions(Permission.SYSTEM_VIEW)
   getStats(@Request() req: any) { return this.docsService.getStats(req.user); }
+
+  // Must stay before the ':id' route below, or ':id' shadows it (NestJS
+  // matches route declaration order - this project's own hard-won lesson,
+  // see PROJECT-STATUS.md §4).
+  @Get('expiring')
+  @RequirePermissions(Permission.SYSTEM_VIEW)
+  getExpiring(@Request() req: any, @Query() query: any) { return this.docsService.getExpiring(req.user, query); }
 
   @Get()
   @RequirePermissions(Permission.SYSTEM_VIEW)
@@ -41,6 +48,10 @@ export class DocumentsController {
   @Post('version')
   @RequirePermissions(Permission.SYSTEM_CREATE)
   createVersion(@Body() dto: NewVersionDto, @Request() req: any) { return this.docsService.createVersion(dto, req.user); }
+
+  @Patch(':id')
+  @RequirePermissions(Permission.SYSTEM_EDIT)
+  update(@Param('id') id: string, @Body() dto: UpdateDocumentDto, @Request() req: any) { return this.docsService.update(id, dto, req.user); }
 
   @Delete(':id')
   @RequirePermissions(Permission.SYSTEM_EDIT)

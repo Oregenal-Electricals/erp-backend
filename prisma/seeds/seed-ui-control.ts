@@ -166,6 +166,11 @@ const STRUCTURE: Section[] = [
       { key: 'sidebar.industry4.workflows', label: 'Workflows', page: '/workflows' },
       { key: 'sidebar.industry4.alerts', label: 'Alerts', page: '/alerts' },
       { key: 'sidebar.industry4.vendorPortal', label: 'Vendor Portal', page: '/vendor-portal' },
+      // 2026-12-08 - Certificates & Licenses expiry tracking (Rahul). Mirrors
+      // the self-apply SQL in prisma.service.ts's ensureDocumentExpiryTracking()
+      // (that one runs on every boot for the existing production company;
+      // this seed is for a fresh install).
+      { key: 'sidebar.industry4.certificates', label: 'Certificates & Licenses', page: '/compliance/certificates', icon: 'badge-check' },
     ],
   },
   {
